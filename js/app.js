@@ -1,6 +1,18 @@
 // js/app.js
 import { state, setPortfolios, setUser } from './data.js'; 
-import { fetchPortfolios, submitPortfolio, managePortfolioStatus, togglePortfolioLike, togglePortfolioFavorite, incrementPortfolioView, createReportTicket, updateReportStatus, createAnnouncement, sendAiChatMessage } from './api.js';
+import {
+    PORTFOLIO_API,
+    fetchPortfolios,
+    submitPortfolio,
+    managePortfolioStatus,
+    togglePortfolioLike,
+    togglePortfolioFavorite,
+    incrementPortfolioView,
+    createReportTicket,
+    updateReportStatus,
+    createAnnouncement,
+    sendAiChatMessage
+} from './api.js';
 import { 
     renderPortfolios, 
     renderNavbar, 
