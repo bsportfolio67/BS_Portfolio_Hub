@@ -399,53 +399,7 @@ async function initAdminDashboardRoute() {
     renderAdminDashboard(state.portfolios, userRole, logsList, reportsList, usersList);
 
     const appContainer = document.getElementById('app');
-    appContainer.onclick = null;
-
-    appContainer.onclick = async (e) => {
-        const target = e.target.closest('button') || e.target;
-
-        const portfolioId = target.getAttribute('data-portfolio-id') || target.dataset.portfolioId || '';
-        const fullname = target.getAttribute('data-fullname') || target.dataset.fullname;
-        const title = target.getAttribute('data-title') || target.dataset.title;
-
-        if (target.classList.contains('approve-btn')) {
-            const currentAdmin = state.user?.username || localStorage.getItem('username') || 'Admin';
-
-            if (!confirm(`ยืนยันการอนุมัติพอร์ตของ ${fullname}?`)) return;
-
-            const res = await managePortfolioStatus(fullname, title, true, currentAdmin, portfolioId);
-            if (res && res.status === "success") {
-                alert("✅ อนุมัติพอร์ตโฟลิโอสำเร็จ!");
-                initAdminDashboardRoute();
-            } else {
-                alert(`❌ เกิดข้อผิดพลาด: ${res?.message || 'ไม่สามารถอนุมัติได้'}`);
-            }
-            return;
-        }
-
-        if (target.classList.contains('reject-btn')) {
-            const currentAdmin = state.user?.username || localStorage.getItem('username') || 'Admin';
-
-            if (!confirm(`⚠️ ยืนยันการลบ/ปฏิเสธพอร์ตของ ${fullname}? ข้อมูลและไฟล์จะถูกลบทิ้งอย่างถาวร!`)) return;
-
-            const res = await managePortfolioStatus(fullname, title, false, currentAdmin, portfolioId);
-            if (res && res.status === "success") {
-                alert("🗑️ ลบ/ปฏิเสธพอร์ตเรียบร้อยแล้ว");
-                initAdminDashboardRoute();
-            } else {
-                alert(`❌ เกิดข้อผิดพลาด: ${res?.message || 'ไม่สามารถลบได้'}`);
-            }
-            return;
-        }
-
-        else if (target.classList.contains('view-details-btn')) {
-            const port = state.portfolios.find(p =>
-                (portfolioId && p.portfolio_id === portfolioId) ||
-                (p.fullname === fullname && p.title === title)
-            );
-            if (port) renderPortfolioModal(port);
-        }
-    };
+    if (appContainer) bindAdminPortfolioActions(appContainer, initAdminDashboardRoute);
 }
 
 // 🛡️ ระบบศูนย์รวมการดักฟังคลิก (Event Delegation)
@@ -977,6 +931,8 @@ function handleRouting() {
         renderAiMentorPage();
     } else if (hash === '#admin') {
         initAdminDashboardRoute();
+    } else if (hash === '#admin-online') {
+        initAdminOnlineRoute();
     } else {
         loadHomePage();
     }
