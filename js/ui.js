@@ -1649,26 +1649,15 @@ export function renderAdminDashboard(portfolios, userRole, logs = [], reports = 
             <div class="bg-white p-6 rounded-2xl border shadow-md">
                 <h3 class="text-base font-black text-red-800 mb-4">🗂️ ผลงานที่ออนไลน์อยู่ (${approvedList.length} รายการ)</h3>
                 <div class="overflow-x-auto rounded-xl border">
-                    <table class="w-full text-left text-xs font-bold border-collapse bg-white">
-                        <thead>
-                            <tr class="bg-gray-100 border-b text-gray-600 uppercase">
-                                <th class="p-3">ชื่อผลงาน</th>
-                                <th class="p-3">เจ้าของ</th>
-                                <th class="p-3 text-center">จัดการ</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y">
-                            ${approvedList.map(p => `
-                                <tr>
-                                    <td class="p-3 text-gray-800 font-black">${escapeHtml(p.title)}</td>
-                                    <td class="p-3 text-gray-600">พี่${escapeHtml(p.nickname || p.fullname)}</td>
-                                    <td class="p-3 text-center">
-                                        <button class="reject-btn bg-red-600 hover:bg-red-500 text-white font-black px-3 py-1 rounded-lg cursor-pointer" data-portfolio-id="${escapeHtml(p.portfolio_id || '')}" data-fullname="${escapeHtml(p.fullname)}" data-title="${escapeHtml(p.title)}">ลบ</button>
-                                    </td>
-                                </tr>
-                            `).join('')}
-                        </tbody>
-                    </table>
+                    <div class="bg-white p-6 rounded-2xl border shadow-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+        <h3 class="text-base font-black text-red-800">🗂️ ผลงานที่ออนไลน์อยู่ (${approvedList.length} รายการ)</h3>
+        <p class="text-xs text-gray-500 mt-1">จัดการ ดูรายชื่อ หรือลบผลงานที่เผยแพร่อยู่บนหน้าเว็บ</p>
+    </div>
+    <button type="button" onclick="window.location.hash='#admin-online'" class="bg-red-800 hover:bg-red-700 text-white font-black text-sm px-5 py-2.5 rounded-xl cursor-pointer whitespace-nowrap transition">
+        เปิดหน้ารายการผลงาน →
+    </button>
+</div>
                 </div>
             </div>
 
@@ -2119,4 +2108,41 @@ export function renderAiMentorPage() {
                 <div class="ai-suggestions"><button type="button" data-ai-prompt="ช่วยวางโครงสร้าง Portfolio 10 หน้าให้หน่อย">โครงสร้าง Portfolio</button><button type="button" data-ai-prompt="แนะนำกิจกรรมที่ช่วยเสริมพอร์ตสายวิศวกรรม">กิจกรรมเสริมพอร์ต</button><button type="button" data-ai-prompt="ช่วยเปรียบเทียบคณะและแนวทางเตรียมตัว">เลือกคณะ</button></div>
             </div>
         </section>`;
+}
+
+export function renderAdminOnlinePage(approvedList) {
+    return `
+        <div class="max-w-5xl mx-auto p-4 sm:p-6">
+            <div class="mb-4">
+                <button type="button" onclick="window.location.hash='#admin'" class="text-sm font-black text-red-800 hover:text-red-600 cursor-pointer flex items-center gap-1">
+                    ← กลับแผงควบคุมแอดมิน
+                </button>
+            </div>
+            <div class="bg-white p-6 rounded-2xl border shadow-md">
+                <h3 class="text-base font-black text-red-800 mb-4">🗂️ ผลงานที่ออนไลน์อยู่ (${approvedList.length} รายการ)</h3>
+                <div class="overflow-x-auto rounded-xl border">
+                    <table class="w-full text-left text-xs font-bold border-collapse bg-white">
+                        <thead>
+                            <tr class="bg-gray-100 border-b text-gray-600 uppercase">
+                                <th class="p-3">ชื่อผลงาน</th>
+                                <th class="p-3">เจ้าของ</th>
+                                <th class="p-3 text-center">จัดการ</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y">
+                            ${approvedList.map(p => `
+                                <tr>
+                                    <td class="p-3 text-gray-800 font-black">${escapeHtml(p.title)}</td>
+                                    <td class="p-3 text-gray-600">พี่${escapeHtml(p.nickname || p.fullname)}</td>
+                                    <td class="p-3 text-center">
+                                        <button class="reject-btn bg-red-600 hover:bg-red-500 text-white font-black px-3 py-1 rounded-lg cursor-pointer" data-portfolio-id="${escapeHtml(p.portfolio_id || '')}" data-fullname="${escapeHtml(p.fullname)}" data-title="${escapeHtml(p.title)}">ลบ</button>
+                                    </td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    `;
 }
