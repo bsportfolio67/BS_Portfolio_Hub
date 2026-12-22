@@ -481,6 +481,19 @@ export function setPortfolioReaction(key, type, isActive) {
 // ========================================================================================
 // 📊 2. MAIN HUB
 // ========================================================================================
+export function normalizeDekCohort(value) {
+    const cohort = String(value ?? '').trim();
+    if (!cohort) return '';
+
+    const legacyMatch = cohort.match(/^บ\.?\s*ส\.?\s*(4[0-3])$/i);
+    if (legacyMatch) return `Dek${Number(legacyMatch[1]) + 27}`;
+
+    const dekMatch = cohort.match(/^dek\s*(\d{2,4})$/i);
+    if (dekMatch) return `Dek${dekMatch[1]}`;
+
+    return cohort;
+}
+
 export function renderPortfolios(portfolios, filters = { keyword: "", university: "ทั้งหมด", faculty: "ทั้งหมด", round: "ทั้งหมด" }, announcements = []) {
     const appContainer = document.getElementById('app');
     if (!appContainer) return;
@@ -692,10 +705,10 @@ export function renderPortfolios(portfolios, filters = { keyword: "", university
                         <label class="block text-xs font-extrabold text-[#7A1C1C] uppercase tracking-wider mb-2">🎯 รุ่นปี</label>
                         <select id="search-round" class="w-full p-2.5 text-xs font-bold border-2 border-gray-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-[#7A1C1C]">
                             <option value="ทั้งหมด">-- แสดงทุกรุ่นปี --</option>
-                            <option value="บ.ส. 40">รุ่นพี่ บ.ส. 40</option>
-                            <option value="บ.ส. 41">รุ่นพี่ บ.ส. 41</option>
-                            <option value="บ.ส. 42">รุ่นพี่ บ.ส. 42</option>
-                            <option value="บ.ส. 43">รุ่นพี่ บ.ส. 43</option>
+                            <option value="Dek67">Dek67</option>
+                            <option value="Dek68">Dek68</option>
+                            <option value="Dek69">Dek69</option>
+                            <option value="Dek70">Dek70</option>
                         </select>
                     </div>
                     <div class="bg-gray-50/60 p-3 rounded-xl border border-gray-200 flex flex-col justify-between">
@@ -826,12 +839,12 @@ export function updatePortfolioListUI(portfolios, filters) {
 
         const targetUni = (filters && filters.university) ? filters.university : "ทั้งหมด";
         const targetFac = (filters && filters.faculty) ? filters.faculty : "ทั้งหมด";
-        const targetRound = (filters && filters.round) ? filters.round : "ทั้งหมด";
+        const targetRound = (filters && filters.round) ? normalizeDekCohort(filters.round) : "ทั้งหมด";
 
         return matchKeyword && 
                (targetUni === "ทั้งหมด" || p.university === targetUni) &&
                (targetFac === "ทั้งหมด" || p.faculty === targetFac) &&
-               (targetRound === "ทั้งหมด" || p.round === targetRound);
+               (targetRound === "ทั้งหมด" || normalizeDekCohort(p.round || p.generation) === targetRound);
     });
 
     const sortVal = sortSelect ? sortSelect.value : "newest";
@@ -874,7 +887,7 @@ export function updatePortfolioListUI(portfolios, filters) {
                 const isFavorite = reactions.favorites.includes(key);
                 const likeCount = Number(p.likes) || 0;
                 
-                const genDisplay = p.generation || p.round || 'บ.ส.';
+                const genDisplay = normalizeDekCohort(p.generation || p.round) || 'ไม่ระบุรุ่น';
 
                 return `
                 <article class="portfolio-card bg-white rounded-2xl border border-gray-200 overflow-hidden transition-all duration-300 transform hover:-translate-y-1.5 flex flex-col justify-between" 
@@ -1045,7 +1058,7 @@ export function renderPortfolioModal(portfolio) {
                  style="background: linear-gradient(90deg, ${color1}, ${color2});">
                 <div>
                     <span class="bg-white/20 text-white text-[10px] px-2 py-0.5 rounded-md font-black shadow-sm backdrop-blur-md">
-                        🧑‍🎓 ${portfolio.round || 'บ.ส. 42'}
+                        🧑‍🎓 ${normalizeDekCohort(portfolio.round || portfolio.generation) || 'ไม่ระบุรุ่น'}
                     </span>
                     <h3 class="text-base font-black truncate max-w-xl mt-1 drop-shadow-sm">${portfolio.title}</h3>
                 </div>
@@ -1325,16 +1338,16 @@ export function renderPortfolioForm(containerId, username) {
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     <div>
-                        <label class="block text-xs font-black text-gray-700 mb-1">🎓 รุ่นของรุ่นพี่ (บ.ส.)</label>
+                        <label class="block text-xs font-black text-gray-700 mb-1">🎓 รุ่น Dek</label>
                         <select id="port-round-select" required class="w-full rounded-xl border-2 border-gray-300 p-2.5 text-xs font-bold bg-white outline-none cursor-pointer">
-                            <option value="" disabled selected>-- เลือกรุ่นพี่ บ.ส. --</option>
+                            <option value="" disabled selected>-- เลือกรุ่น Dek --</option>
                             <option value="อื่นๆ">📝 อื่นๆ (พิมพ์ระบุเอง)</option>
-                            <option value="บ.ส. 40">บ.ส. 40</option>
-                            <option value="บ.ส. 41">บ.ส. 41</option>
-                            <option value="บ.ส. 42">บ.ส. 42</option>
-                            <option value="บ.ส. 43">บ.ส. 43</option>
+                            <option value="Dek67">Dek67</option>
+                            <option value="Dek68">Dek68</option>
+                            <option value="Dek69">Dek69</option>
+                            <option value="Dek70">Dek70</option>
                         </select>
-                        <input type="text" id="port-round-other" placeholder="ตัวอย่าง: บ.ส. 44 (ระบุเอง)" class="hidden mt-2 w-full rounded-xl border-2 border-amber-400 p-2.5 text-xs font-bold bg-amber-50/50 outline-none focus:ring-2 focus:ring-amber-500">
+                        <input type="text" id="port-round-other" placeholder="ตัวอย่าง: Dek71 (ระบุเอง)" class="hidden mt-2 w-full rounded-xl border-2 border-amber-400 p-2.5 text-xs font-bold bg-amber-50/50 outline-none focus:ring-2 focus:ring-amber-500">
                         <input type="hidden" id="port-round" value="">
                     </div>
                     <div>
@@ -1378,9 +1391,9 @@ export function renderPortfolioForm(containerId, username) {
         
         if (selectEl && hiddenInput) {
             if (selectEl.value.includes("อื่นๆ") && otherInput) {
-                hiddenInput.value = otherInput.value.trim();
+                hiddenInput.value = normalizeDekCohort(otherInput.value);
             } else {
-                hiddenInput.value = selectEl.value;
+                hiddenInput.value = normalizeDekCohort(selectEl.value);
             }
         }
     };
