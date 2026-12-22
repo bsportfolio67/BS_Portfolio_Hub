@@ -34,7 +34,8 @@ import {
     renderAnnouncementsBanner,
     renderAnnouncementsPage,
     renderAiMentorPage,
-    renderAdminOnlinePage
+    renderAdminOnlinePage,
+    normalizeDekCohort
 } from './ui.js';
 import { login, logout, register, requestPasswordReset } from './auth.js';  
 import { renderLogsPage, logActivity } from './logs.js';
@@ -569,7 +570,7 @@ document.addEventListener('click', async (e) => {
                     }
                 }
 
-                const roundVal = (btn.dataset.round || "").trim();
+                const roundVal = normalizeDekCohort(btn.dataset.round || "");
                 const selectRound = document.getElementById('port-round-select');
                 const otherRound = document.getElementById('port-round-other');
                 const hiddenRound = document.getElementById('port-round');
