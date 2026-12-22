@@ -1647,17 +1647,14 @@ export function renderAdminDashboard(portfolios, userRole, logs = [], reports = 
             </div>
 
             <div class="bg-white p-6 rounded-2xl border shadow-md">
-                <h3 class="text-base font-black text-red-800 mb-4">🗂️ ผลงานที่ออนไลน์อยู่ (${approvedList.length} รายการ)</h3>
-                <div class="overflow-x-auto rounded-xl border">
-                    <div class="bg-white p-6 rounded-2xl border shadow-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-    <div>
-        <h3 class="text-base font-black text-red-800">🗂️ ผลงานที่ออนไลน์อยู่ (${approvedList.length} รายการ)</h3>
-        <p class="text-xs text-gray-500 mt-1">จัดการ ดูรายชื่อ หรือลบผลงานที่เผยแพร่อยู่บนหน้าเว็บ</p>
-    </div>
-    <button type="button" onclick="window.location.hash='#admin-online'" class="bg-red-800 hover:bg-red-700 text-white font-black text-sm px-5 py-2.5 rounded-xl cursor-pointer whitespace-nowrap transition">
-        เปิดหน้ารายการผลงาน →
-    </button>
-</div>
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                    <div>
+                        <h3 class="text-base font-black text-red-800">🗂️ ผลงานที่ออนไลน์อยู่ (${approvedList.length} รายการ)</h3>
+                        <p class="text-xs text-gray-500 mt-1">จัดการ ดูรายชื่อ หรือลบผลงานที่เผยแพร่อยู่บนหน้าเว็บ</p>
+                    </div>
+                    <button type="button" onclick="window.location.hash='#admin-online'" class="bg-red-800 hover:bg-red-700 text-white font-black text-sm px-5 py-2.5 rounded-xl cursor-pointer whitespace-nowrap transition">
+                        เปิดหน้ารายการผลงาน →
+                    </button>
                 </div>
             </div>
 
