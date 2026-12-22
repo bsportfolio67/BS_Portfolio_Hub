@@ -1586,18 +1586,32 @@ export function compressImage(file, maxWidth = 1200, quality = 0.75) {
 // ========================================================================================
 // 🛡️ ADMIN DASHBOARD UI
 // ========================================================================================
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#039;');
+}
+
 export function renderAdminDashboard(portfolios, userRole, logs = [], reports = [], usersList = []) {
     const appContainer = document.getElementById('app');
     if (!appContainer) return;
 
-    const pendingList = portfolios.filter(p => p.status === 'pending');
-    const approvedList = portfolios.filter(p => p.status === 'approved');
-    const isSuperAdmin = userRole === 'superadmin';
+    const safePortfolios = Array.isArray(portfolios) ? portfolios : [];
+    const safeUsers = Array.isArray(usersList)
+        ? usersList
+        : (Array.isArray(usersList?.users) ? usersList.users : []);
+
+    const pendingList = safePortfolios.filter(p => p.status === 'pending');
+    const approvedList = safePortfolios.filter(p => p.status === 'approved');
+    const isSuperAdmin = String(userRole || '').toLowerCase() === 'superadmin';
 
     appContainer.innerHTML = `
         <div class="my-6 space-y-8">
             <div class="border-b-4 border-[#7A1C1C] pb-3 flex justify-between items-center">
-                <h2 class="text-2xl font-black text-[#7A1C1C]">🛡️ แผงควบคุมจัดการระบบแอดมิน (${userRole.toUpperCase()})</h2>
+                <h2 class="text-2xl font-black text-[#7A1C1C]">🛡️ แผงควบคุมจัดการระบบแอดมิน (${escapeHtml(String(userRole || '').toUpperCase())})</h2>
             </div>
 
             <div class="bg-white p-6 rounded-2xl border shadow-md">
@@ -1616,13 +1630,13 @@ export function renderAdminDashboard(portfolios, userRole, logs = [], reports = 
                             <tbody class="divide-y">
                                 ${pendingList.map(p => `
                                     <tr class="hover:bg-gray-50/50 transition">
-                                        <td class="p-3 text-gray-800 font-black">${p.title}</td>
-                                        <td class="p-3 text-gray-600">พี่${p.nickname || p.fullname}</td>
-                                        <td class="p-3 text-gray-600">${p.university || '-'}<br><span class="text-[10px] text-purple-700">${p.faculty || '-'}</span></td>
+                                        <td class="p-3 text-gray-800 font-black">${escapeHtml(p.title)}</td>
+                                        <td class="p-3 text-gray-600">พี่${escapeHtml(p.nickname || p.fullname)}</td>
+                                        <td class="p-3 text-gray-600">${escapeHtml(p.university || '-')}<br><span class="text-[10px] text-purple-700">${escapeHtml(p.faculty || '-')}</span></td>
                                         <td class="p-3 flex items-center justify-center gap-2">
-                                            <button class="view-details-btn px-2.5 py-1.5 bg-gray-100 text-gray-700 border border-gray-300 rounded-lg font-bold hover:bg-gray-200 cursor-pointer" data-portfolio-id="${p.portfolio_id || ''}" data-fullname="${p.fullname}" data-title="${p.title}">🔍 ดู</button>
-                                            <button class="approve-btn bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg font-black cursor-pointer shadow-sm" data-portfolio-id="${p.portfolio_id || ''}" data-fullname="${p.fullname}" data-title="${p.title}">✅ อนุมัติ</button>
-                                            <button class="reject-btn bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg font-black cursor-pointer shadow-sm" data-portfolio-id="${p.portfolio_id || ''}" data-fullname="${p.fullname}" data-title="${p.title}">❌ ปฏิเสธ</button>
+                                            <button class="view-details-btn px-2.5 py-1.5 bg-gray-100 text-gray-700 border border-gray-300 rounded-lg font-bold hover:bg-gray-200 cursor-pointer" data-portfolio-id="${escapeHtml(p.portfolio_id || '')}" data-fullname="${escapeHtml(p.fullname)}" data-title="${escapeHtml(p.title)}">🔍 ดู</button>
+                                            <button class="approve-btn bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg font-black cursor-pointer shadow-sm" data-portfolio-id="${escapeHtml(p.portfolio_id || '')}" data-fullname="${escapeHtml(p.fullname)}" data-title="${escapeHtml(p.title)}">✅ อนุมัติ</button>
+                                            <button class="reject-btn bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg font-black cursor-pointer shadow-sm" data-portfolio-id="${escapeHtml(p.portfolio_id || '')}" data-fullname="${escapeHtml(p.fullname)}" data-title="${escapeHtml(p.title)}">❌ ปฏิเสธ</button>
                                         </td>
                                     </tr>
                                 `).join('')}
@@ -1646,10 +1660,10 @@ export function renderAdminDashboard(portfolios, userRole, logs = [], reports = 
                         <tbody class="divide-y">
                             ${approvedList.map(p => `
                                 <tr>
-                                    <td class="p-3 text-gray-800 font-black">${p.title}</td>
-                                    <td class="p-3 text-gray-600">พี่${p.nickname || p.fullname}</td>
+                                    <td class="p-3 text-gray-800 font-black">${escapeHtml(p.title)}</td>
+                                    <td class="p-3 text-gray-600">พี่${escapeHtml(p.nickname || p.fullname)}</td>
                                     <td class="p-3 text-center">
-                                        <button class="reject-btn bg-red-600 hover:bg-red-500 text-white font-black px-3 py-1 rounded-lg cursor-pointer" data-portfolio-id="${p.portfolio_id || ''}" data-fullname="${p.fullname}" data-title="${p.title}">ลบ</button>
+                                        <button class="reject-btn bg-red-600 hover:bg-red-500 text-white font-black px-3 py-1 rounded-lg cursor-pointer" data-portfolio-id="${escapeHtml(p.portfolio_id || '')}" data-fullname="${escapeHtml(p.fullname)}" data-title="${escapeHtml(p.title)}">ลบ</button>
                                     </td>
                                 </tr>
                             `).join('')}
@@ -1692,7 +1706,7 @@ export function renderAdminDashboard(portfolios, userRole, logs = [], reports = 
                     <h3 class="text-base font-black text-purple-900 flex items-center gap-2">
                         <span>👥</span> จัดการสิทธิ์สมาชิกระบบ (User Roles)
                     </h3>
-                    <span class="text-xs font-bold text-gray-500">ทั้งหมด ${usersList.length} บัญชี</span>
+                    <span class="text-xs font-bold text-gray-500">ทั้งหมด ${safeUsers.length} บัญชี</span>
                 </div>
                 
                 <div class="overflow-x-auto rounded-xl border">
@@ -1705,35 +1719,39 @@ export function renderAdminDashboard(portfolios, userRole, logs = [], reports = 
                             </tr>
                         </thead>
                         <tbody class="divide-y">
-                            ${(usersList && usersList.length > 0) ? usersList.map(u => `
+                            ${safeUsers.length > 0 ? safeUsers.map(u => {
+                                const username = u.username || u.user || u.email || '-';
+                                const role = String(u.role || 'user').toLowerCase();
+                                return `
                                 <tr class="hover:bg-purple-50/30 transition">
                                     <td class="p-3">
-                                        <div class="font-black text-gray-800">👤 ${u.username}</div>
-                                        <div class="text-[10px] text-gray-400 font-normal">${u.email || 'ไม่ระบุอีเมล'}</div>
+                                        <div class="font-black text-gray-800">👤 ${escapeHtml(username)}</div>
+                                        <div class="text-[10px] text-gray-400 font-normal">${escapeHtml(u.email || 'ไม่ระบุอีเมล')}</div>
                                     </td>
                                     <td class="p-3 text-center">
                                         <span class="px-2.5 py-1 rounded-full text-[10px] font-black ${
-                                            u.role === 'superadmin' ? 'bg-purple-100 text-purple-800 border border-purple-300' :
-                                            u.role === 'admin' ? 'bg-amber-100 text-amber-800 border border-amber-300' :
+                                            role === 'superadmin' ? 'bg-purple-100 text-purple-800 border border-purple-300' :
+                                            role === 'admin' ? 'bg-amber-100 text-amber-800 border border-amber-300' :
                                             'bg-gray-100 text-gray-600'
                                         }">
-                                            ${(u.role || 'user').toUpperCase()}
+                                            ${escapeHtml(role.toUpperCase())}
                                         </span>
                                     </td>
                                     <td class="p-3 text-center">
-                                        ${u.role !== 'superadmin' ? `
+                                        ${role !== 'superadmin' ? `
                                             <button class="change-role-btn bg-purple-600 hover:bg-purple-700 text-white px-3 py-1.5 rounded-xl text-xs font-black transition active:scale-95 shadow-sm cursor-pointer" 
-                                                data-username="${u.username}" 
-                                                data-current-role="${u.role || 'user'}">
+                                                data-username="${escapeHtml(username)}" 
+                                                data-current-role="${escapeHtml(role)}">
                                                 🔄 สลับสิทธิ์
                                             </button>
                                         ` : `<span class="text-[10px] text-gray-400 font-bold">สงวนสิทธิ์</span>`}
                                     </td>
                                 </tr>
-                            `).join('') : `
+                            `;
+                            }).join('') : `
                                 <tr>
                                     <td colspan="3" class="p-6 text-center text-gray-400 font-bold">
-                                        ⏳ กำลังดึงข้อมูลรายชื่อสมาชิก...
+                                        ไม่พบข้อมูลรายชื่อสมาชิก (ตรวจสอบชีต Users หรือการส่ง data.users ใน initAdminDashboardRoute)
                                     </td>
                                 </tr>
                             `}
