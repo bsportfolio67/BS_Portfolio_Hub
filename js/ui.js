@@ -864,8 +864,7 @@ export function updatePortfolioListUI(portfolios, filters) {
     cardsContainer.innerHTML = `
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-12">
             ${pageItems.map((p) => {
-                const rawImage = p.image_url || p.image_base64 || '';
-                const imageSrc = formatImageUrl(rawImage);
+                const imageSrc = formatImageUrl(p.image_url || p.image_base64 || '');
 
                 const universityTheme = getUniversityTheme(p.university);
                 const color1 = universityTheme.color || '#7A1C1C';

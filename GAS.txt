@@ -92,12 +92,29 @@ function doPost(e) {
           writeActivityLog(adminUser, "SAVE_ANNOUNCEMENT", "สร้างประกาศข่าวสาร: " + payload.title, userIp);
           return jsonResponse({ status: "success", message: "บันทึกประกาศสำเร็จ" });
 
-      // 🗂️ 4. PORTFOLIOS (CREATE & UPDATE)
+    // 🗂️ 4. PORTFOLIOS (CREATE & UPDATE)
       case 'create':
       case 'update':
         var pSheet = getPortfoliosSheet(ss);
-        var imageUrl = uploadBase64FileToDrive(payload.image_base64, payload.fullname + "_cover_" + Date.now(), "image/png", payload.image_url_old, "image");
-        var pdfUrl = uploadBase64FileToDrive(payload.pdf_base64, payload.fullname + "_portfolio_" + Date.now(), "application/pdf", payload.port_link_old, "pdf");
+        var imageBase64 = String(payload.image_base64 || "");
+        var imageMimeMatch = imageBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
+        var imageMime = payload.image_mime || (imageMimeMatch ? imageMimeMatch[1] : "image/png");
+        var imageExt = (imageMime.split("/")[1] || "png").replace("jpeg", "jpg");
+
+        var imageUrl = uploadBase64FileToDrive(
+          imageBase64,
+          payload.fullname + "_cover_" + Date.now() + "." + imageExt,
+          imageMime,
+          payload.image_url_old,
+          "image"
+        );
+        var pdfUrl = uploadBase64FileToDrive(
+          payload.pdf_base64,
+          payload.fullname + "_portfolio_" + Date.now() + ".pdf",
+          "application/pdf",
+          payload.port_link_old,
+          "pdf"
+        );
 
         if (action === "create") {
           if (pdfUrl === "_error_pdf") return jsonResponse({ status: "error", message: "ไฟล์ PDF อัปโหลดไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" });
