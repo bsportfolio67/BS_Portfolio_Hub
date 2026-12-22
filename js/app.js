@@ -388,20 +388,21 @@ async function initAdminDashboardRoute() {
         return;
     }
 
-    const data = await fetchPortfolios();
+    const data = await fetchPortfolios({ forceRefresh: true });
     setPortfolios(data && data.portfolios ? data.portfolios : []);
-    
+
     const logsList = (data && data.logs) ? data.logs : [];
     const reportsList = (data && data.reports) ? data.reports : [];
+    const usersList = (data && (data.users || data.userList)) ? (data.users || data.userList) : [];
 
-    renderAdminDashboard(state.portfolios, userRole, logsList, reportsList);
+    renderAdminDashboard(state.portfolios, userRole, logsList, reportsList, usersList);
 
     const appContainer = document.getElementById('app');
-    appContainer.onclick = null; 
-    
+    appContainer.onclick = null;
+
     appContainer.onclick = async (e) => {
         const target = e.target.closest('button') || e.target;
-        
+
         const portfolioId = target.getAttribute('data-portfolio-id') || target.dataset.portfolioId || '';
         const fullname = target.getAttribute('data-fullname') || target.dataset.fullname;
         const title = target.getAttribute('data-title') || target.dataset.title;
@@ -411,10 +412,10 @@ async function initAdminDashboardRoute() {
 
             if (!confirm(`ยืนยันการอนุมัติพอร์ตของ ${fullname}?`)) return;
 
-            const res = await managePortfolioStatus(fullname, title, true, currentAdmin, portfolioId); 
-            if (res && res.status === "success") { 
-                alert("✅ อนุมัติพอร์ตโฟลิโอสำเร็จ!"); 
-                initAdminDashboardRoute(); 
+            const res = await managePortfolioStatus(fullname, title, true, currentAdmin, portfolioId);
+            if (res && res.status === "success") {
+                alert("✅ อนุมัติพอร์ตโฟลิโอสำเร็จ!");
+                initAdminDashboardRoute();
             } else {
                 alert(`❌ เกิดข้อผิดพลาด: ${res?.message || 'ไม่สามารถอนุมัติได้'}`);
             }
@@ -426,19 +427,19 @@ async function initAdminDashboardRoute() {
 
             if (!confirm(`⚠️ ยืนยันการลบ/ปฏิเสธพอร์ตของ ${fullname}? ข้อมูลและไฟล์จะถูกลบทิ้งอย่างถาวร!`)) return;
 
-            const res = await managePortfolioStatus(fullname, title, false, currentAdmin, portfolioId); 
-            if (res && res.status === "success") { 
-                alert("🗑️ ลบ/ปฏิเสธพอร์ตเรียบร้อยแล้ว"); 
-                initAdminDashboardRoute(); 
+            const res = await managePortfolioStatus(fullname, title, false, currentAdmin, portfolioId);
+            if (res && res.status === "success") {
+                alert("🗑️ ลบ/ปฏิเสธพอร์ตเรียบร้อยแล้ว");
+                initAdminDashboardRoute();
             } else {
                 alert(`❌ เกิดข้อผิดพลาด: ${res?.message || 'ไม่สามารถลบได้'}`);
             }
             return;
         }
-        
+
         else if (target.classList.contains('view-details-btn')) {
-            const port = state.portfolios.find(p => 
-                (portfolioId && p.portfolio_id === portfolioId) || 
+            const port = state.portfolios.find(p =>
+                (portfolioId && p.portfolio_id === portfolioId) ||
                 (p.fullname === fullname && p.title === title)
             );
             if (port) renderPortfolioModal(port);
