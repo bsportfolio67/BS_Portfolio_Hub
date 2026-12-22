@@ -1,0 +1,900 @@
+// ========================================================================================
+// 🛡️ B.S. Portfolio Hub — Unified Single Backend System
+// รวมระบบสิทธิ์สมาชิก, รหัสผ่าน, พอร์ตโฟลิโอ, รายงานปัญหา, ชื่นชอบ และ Logs ไว้ใน API เดียว
+// ========================================================================================
+
+// ⚙️ CONSTANTS & CONFIGURATIONS
+const USERS_SHEET_NAME = 'Users';
+const PASSWORD_RESETS_SHEET_NAME = 'PasswordResets';
+const RESET_PAGE_URL_PROPERTY = 'RESET_PAGE_URL';
+const RESET_TOKEN_TTL_MS = 20 * 60 * 1000;      // 20 นาที
+const RESET_RATE_LIMIT = 3;                     // สูงสุด 3 ครั้ง/ชั่วโมง
+const RESET_RATE_WINDOW_MS = 60 * 60 * 1000;    // 1 ชั่วโมง
+const HASH_ITERATIONS = 5000;
+
+const USER_COLUMNS = {
+  timestamp: 1, username: 2, password: 3, email: 4, role: 5,
+  fullName: 6, identifier: 7, studentId: 8, resetRequestedAt: 9
+};
+
+// ========================================================================================
+// 📩 POST REQUEST HANDLER (doPost)
+// ========================================================================================
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  try {
+    if (!lock.tryLock(30000)) {
+      return jsonResponse({ status: "error", message: "ระบบกำลังประมวลผลคำขออื่นอยู่ กรุณาลองใหม่อีกครั้ง" });
+    }
+
+    if (!e || !e.postData || !e.postData.contents) {
+      return jsonResponse({ status: "error", message: "ไม่พบข้อมูลที่ส่งมาจากระบบ" });
+    }
+
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var payload = JSON.parse(e.postData.contents);
+    var action = payload.action;
+    var response = { status: "success", message: "ดำเนินการสำเร็จ" };
+
+    var userEmail = String(payload.user || payload.adminUser || payload.username || payload.adminEmail || payload.sender || "Guest/Anonymous").trim();
+    var userIp = String(payload.ip || "").trim();
+
+    switch (action) {
+      // 🔑 1. AUTH & USER ACTIONS
+      case 'login': return loginUser(payload);
+      case 'register': return registerUser(payload);
+      case 'requestPasswordReset': return requestPasswordReset(payload);
+      case 'resetPasswordWithToken': return resetPasswordWithToken(payload);
+      case 'changePassword': return changePassword(payload);
+
+      // 🔑 2. ROLE MANAGEMENT
+      case 'updateUserRole':
+        if (!validateSuperAdminRole(ss, userEmail)) {
+          return jsonResponse({ status: "error", message: "สิทธิ์ไม่เพียงพอ! เฉพาะ Superadmin เท่านั้น" });
+        }
+        var uSheet = getUsersSheet();
+        var uData = uSheet.getDataRange().getValues();
+        var foundUser = false;
+        for (var i = 1; i < uData.length; i++) {
+          var dbUsername = String(uData[i][1] || '').trim().toLowerCase();
+          var dbEmail = String(uData[i][3] || '').trim().toLowerCase();
+          var requestedUser = String(payload.username || '').trim().toLowerCase();
+          if (dbUsername === requestedUser || dbEmail === requestedUser) {
+            uSheet.getRange(i + 1, USER_COLUMNS.role).setValue(payload.role);
+            foundUser = true;
+            break;
+          }
+        }
+        if (foundUser) writeActivityLog(userEmail, "UPDATE_USER_ROLE", "ปรับสิทธิ์ " + payload.username + " เป็น " + payload.role, userIp);
+        return jsonResponse(foundUser ? response : { status: "error", message: "ไม่พบผู้ใช้ที่ต้องการเปลี่ยนสิทธิ์" });
+
+      // 📢 3. ANNOUNCEMENTS
+        case 'saveAnnouncement':
+          var adminUser = String(payload.adminUser || payload.user || userEmail).trim();
+          if (!validateAdminRole(ss, adminUser)) {
+            return jsonResponse({ status: "error", message: "คุณไม่มีสิทธิ์จัดการประกาศระบบ!" });
+          }
+          var aSheet = ss.getSheetByName("Announcements") || ss.insertSheet("Announcements");
+          if (aSheet.getLastRow() === 0) {
+            aSheet.appendRow(["announcement_id", "timestamp", "category", "content", "title", "author"]);
+          }
+          var annId = "ANN-" + Date.now();
+
+          // ⚠️ เรียงให้ตรงกับ Col A - F ใน Google Sheets
+          aSheet.appendRow([
+            annId,                          // Col A: announcement_id
+            getFormattedDate(),             // Col B: timestamp
+            payload.category || "General",  // Col C: category
+            payload.content || "",          // Col D: content
+            payload.title || "ประกาศใหม่",   // Col E: title
+            adminUser                       // Col F: author
+          ]);
+          writeActivityLog(adminUser, "SAVE_ANNOUNCEMENT", "สร้างประกาศข่าวสาร: " + payload.title, userIp);
+          return jsonResponse({ status: "success", message: "บันทึกประกาศสำเร็จ" });
+
+      // 🗂️ 4. PORTFOLIOS (CREATE & UPDATE)
+      case 'create':
+      case 'update':
+        var pSheet = getPortfoliosSheet(ss);
+        var imageUrl = uploadBase64FileToDrive(payload.image_base64, payload.fullname + "_cover_" + Date.now(), "image/png", payload.image_url_old, "image");
+        var pdfUrl = uploadBase64FileToDrive(payload.pdf_base64, payload.fullname + "_portfolio_" + Date.now(), "application/pdf", payload.port_link_old, "pdf");
+
+        if (action === "create") {
+          if (pdfUrl === "_error_pdf") return jsonResponse({ status: "error", message: "ไฟล์ PDF อัปโหลดไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" });
+          if (imageUrl === "_error_image") imageUrl = "https://placehold.co/600x400/7A1C1C/FFFFFF?text=BS+Portfolio";
+
+          var portfolioId = "PORT-" + Date.now() + "-" + Math.random().toString(36).substring(2, 6).toUpperCase();
+
+          pSheet.appendRow([
+            portfolioId, getFormattedDate(), payload.fullname, payload.nickname, payload.major,
+            payload.gpax, payload.university, payload.faculty, payload.sender, payload.round,
+            payload.title, "", payload.intro, pdfUrl, "pending", imageUrl, 0, 0
+          ]);
+          writeActivityLog(userEmail, "CREATE_PORTFOLIO", "ยื่นส่งพอร์ต ID: " + portfolioId + " (" + payload.fullname + ")", userIp);
+        } else {
+          var pRows = pSheet.getDataRange().getValues();
+          var targetRowIndex = -1;
+          var reqId = String(payload.portfolio_id || "").trim();
+
+          for (var i = 1; i < pRows.length; i++) {
+            if ((reqId && String(pRows[i][0]).trim() === reqId) ||
+                (String(pRows[i][8]).trim() === String(payload.sender).trim() && String(pRows[i][10]).trim() === String(payload.title_old).trim())) {
+              targetRowIndex = i + 1;
+              break;
+            }
+          }
+
+          if (targetRowIndex !== -1) {
+            var oldRow = pRows[targetRowIndex - 1];
+            var finalPdfUrl = (pdfUrl === "_error_pdf") ? oldRow[13] : pdfUrl;
+            var finalImageUrl = (imageUrl === "_error_image") ? oldRow[15] : imageUrl;
+
+            pSheet.getRange(targetRowIndex, 3, 1, 14).setValues([[
+              payload.fullname, payload.nickname, payload.major, payload.gpax,
+              payload.university, payload.faculty, payload.sender, payload.round,
+              payload.title, "", payload.intro, finalPdfUrl, "pending", finalImageUrl
+            ]]);
+            writeActivityLog(userEmail, "UPDATE_PORTFOLIO", "แก้ไขพอร์ต: " + payload.fullname + " (" + payload.title + ")", userIp);
+          } else {
+            return jsonResponse({ status: "error", message: "ไม่พบข้อมูลพอร์ตเดิมที่ต้องการอัปเดต" });
+          }
+        }
+        return jsonResponse(response);
+
+      // 🔹 5. APPROVE / REJECT PORTFOLIO
+      case 'approve':
+        var adminUser = String(payload.adminUser || payload.user || payload.username || userEmail).trim();
+        if (!validateAdminRole(ss, adminUser)) {
+          return jsonResponse({ status: "error", message: "คุณไม่มีสิทธิ์ดำเนินการอนุมัติ/ปฏิเสธพอร์ต!" });
+        }
+
+        var pSheet = getPortfoliosSheet(ss);
+        var isApprove = (payload.isApprove === true || payload.isApprove === "true" || payload.isApprove == 1);
+        var rows = pSheet.getDataRange().getValues();
+        var targetRowIndex = -1;
+        var reqId = String(payload.portfolio_id || "").trim();
+        var reqFullname = String(payload.fullname || "").trim().toLowerCase();
+        var reqTitle = String(payload.title || "").trim().toLowerCase();
+
+        for (var i = rows.length - 1; i >= 1; i--) {
+          var dbId = String(rows[i][0] || "").trim();
+          var dbFullname = String(rows[i][2] || "").trim().toLowerCase();
+          var dbTitle = String(rows[i][10] || "").trim().toLowerCase();
+
+          if ((reqId && dbId === reqId) || (dbFullname === reqFullname && dbTitle === reqTitle)) {
+            targetRowIndex = i + 1;
+            break;
+          }
+        }
+
+        if (targetRowIndex !== -1) {
+          if (isApprove) {
+            pSheet.getRange(targetRowIndex, 15).setValue("approved");
+            writeActivityLog(adminUser, "APPROVE_PORTFOLIO", "อนุมัติพอร์ต: " + reqFullname + " (" + reqTitle + ")", userIp);
+          } else {
+            var rowData = rows[targetRowIndex - 1];
+            deleteFileFromDriveByUrl(rowData[15]);
+            deleteFileFromDriveByUrl(rowData[13]);
+            pSheet.deleteRow(targetRowIndex);
+            writeActivityLog(adminUser, "REJECT_PORTFOLIO", "ลบพอร์ตและไฟล์มีเดีย: " + reqFullname + " (" + reqTitle + ")", userIp);
+          }
+          return jsonResponse(response);
+        } else {
+          return jsonResponse({ status: "error", message: "❌ ไม่พบข้อมูลผลงานที่ต้องการตรวจสอบ" });
+        }
+
+      // 🚨 6. REPORTS (TICKETS)
+      case 'createReport':
+        var rSheet = ss.getSheetByName("Reports") || ss.insertSheet("Reports");
+        if (rSheet.getLastRow() === 0) {
+          rSheet.appendRow(["ticket_id", "timestamp", "reporter", "email", "portfolio_title", "issue_type", "details", "status", "resolved_by", "reply_message"]);
+        }
+        
+        var ticketId = "REP-" + Date.now() + "-" + Math.random().toString(36).substring(2, 6).toUpperCase();
+        
+        // ค้นหาอีเมลจริงจากตาราง Users หากไม่มีการส่งมาจากฝั่งหน้าบ้าน
+        var userEmailToSave = String(payload.email || "").trim();
+        if (!userEmailToSave || userEmailToSave.indexOf("@") === -1) {
+          var uSheet = getUsersSheet();
+          if (uSheet) {
+            var uData = uSheet.getDataRange().getValues();
+            for (var u = 1; u < uData.length; u++) {
+              var dbUsername = String(uData[u][1] || "").trim().toLowerCase();
+              if (dbUsername === userEmail.toLowerCase()) {
+                userEmailToSave = String(uData[u][3] || "").trim();
+                break;
+              }
+            }
+          }
+        }
+
+        rSheet.appendRow([
+          ticketId, 
+          getFormattedDate(), 
+          userEmail, 
+          userEmailToSave || userEmail,
+          payload.portfolio_title || "รายงานทั่วไป", 
+          payload.issue_type || "ปัญหาทั่วไป", 
+          payload.details || "", 
+          "pending", 
+          "", 
+          ""
+        ]);
+
+        writeActivityLog(userEmail, "CREATE_REPORT", "แจ้งรายงานปัญหา Ticket: " + ticketId, userIp);
+        return jsonResponse({ status: "success", message: "ส่งรายงานปัญหาเรียบร้อยแล้ว", ticket_id: ticketId });
+
+      case 'closeTicketWithEmail':
+        var adminUser = String(payload.adminUser || payload.user || payload.username || payload.adminEmail || payload.sender || userEmail).trim();
+        if (!validateAdminRole(ss, adminUser)) {
+          return jsonResponse({ status: "error", message: "คุณไม่มีสิทธิ์ปิด Ticket และส่งอีเมล!" });
+        }
+        var rSheet = ss.getSheetByName("Reports") || ss.getSheetByName("reports");
+        if (!rSheet) return jsonResponse({ status: "error", message: "ไม่พบแผ่นงาน Reports" });
+
+        var rData = rSheet.getDataRange().getValues();
+        var foundTicket = false;
+        var targetTicket = String(payload.ticket_id || "").trim();
+        var userEmailToSend = String(payload.userEmail || "").trim();
+        var replyMessage = String(payload.replyMessage || "").trim();
+
+        for (var i = 1; i < rData.length; i++) {
+          if (String(rData[i][0]).trim() === targetTicket) {
+            // อัปเดตคอลัมน์ให้ตรงตามตำแหน่งลำดับ 1-based index (Col H=8: status, Col I=9: resolved_by, Col J=10: reply_message)
+            rSheet.getRange(i + 1, 8).setValue("resolved");
+            rSheet.getRange(i + 1, 9).setValue(adminUser);
+            rSheet.getRange(i + 1, 10).setValue(replyMessage);
+            foundTicket = true;
+
+            // 📧 ส่งอีเมลตอบกลับผู้ใช้งาน
+            if (userEmailToSend && userEmailToSend.indexOf("@") !== -1) {
+              var subject = "✅ รายงานปัญหาของคุณได้รับการแก้ไขแล้ว (Ticket ID: " + targetTicket + ") — B.S. Portfolio Hub";
+              var body = "สวัสดีครับ,\n\n" +
+                         "ขอแจ้งให้ทราบว่า รายงานปัญหาที่คุณส่งเข้ามา (Ticket ID: " + targetTicket + ") ได้รับการตรวจสอบและแก้ไขโดยทีมงานเรียบร้อยแล้วครับ\n\n" +
+                         "📌 รายละเอียดตอบกลับจากแอดมิน (" + adminUser + "):\n" +
+                         "\"" + replyMessage + "\"\n\n" +
+                         "ขอบคุณที่ร่วมเป็นส่วนหนึ่งในการพัฒนา B.S. Portfolio Hub ครับ";
+
+              MailApp.sendEmail(userEmailToSend, subject, body);
+            }
+            break;
+          }
+        }
+        if (foundTicket) {
+          writeActivityLog(adminUser, "CLOSE_TICKET_EMAIL", "ปิด Ticket " + targetTicket + " และส่งอีเมลแจ้งผู้ใช้แล้ว", userIp);
+          return jsonResponse({ status: "success", message: "ปิด Ticket และส่งอีเมลตอบกลับสำเร็จ" });
+        }
+        return jsonResponse({ status: "error", message: "ไม่พบข้อมูล Ticket ที่ต้องการปิด" });
+
+      case 'updateReportStatus':
+        var adminUser = String(payload.adminUser || payload.user || userEmail).trim();
+        if (!validateAdminRole(ss, adminUser)) return jsonResponse({ status: "error", message: "คุณไม่มีสิทธิ์จัดการ Ticket" });
+        var rSheet = ss.getSheetByName("Reports") || ss.getSheetByName("reports");
+        if (!rSheet) return jsonResponse({ status: "error", message: "ไม่พบแผ่นงาน Reports" });
+        var ticketId = String(payload.ticket_id || "").trim();
+        var reportRows = rSheet.getDataRange().getValues();
+        for (var reportIndex = 1; reportIndex < reportRows.length; reportIndex++) {
+          if (String(reportRows[reportIndex][0] || "").trim() === ticketId) {
+            var isResolved = payload.isResolved === true || payload.isResolved === "true";
+            rSheet.getRange(reportIndex + 1, 8).setValue(isResolved ? "resolved" : "pending");
+            rSheet.getRange(reportIndex + 1, 9).setValue(isResolved ? adminUser : "");
+            writeActivityLog(adminUser, "UPDATE_REPORT_STATUS", "อัปเดต Ticket " + ticketId + " เป็น " + (isResolved ? "resolved" : "pending"), userIp);
+            return jsonResponse({ status: "success" });
+          }
+        }
+        return jsonResponse({ status: "error", message: "ไม่พบ Ticket ที่ต้องการอัปเดต" });
+
+      // ❤️ 7. LIKES & FAVORITES & VIEWS
+      case 'toggleLike':
+        var username = String(payload.username || "").trim();
+        if (!username) return jsonResponse({ status: "error", message: "กรุณาเข้าสู่ระบบก่อนกดถูกใจ" });
+        var pSheet = getPortfoliosSheet(ss);
+        var reqId = String(payload.portfolio_id || "").trim();
+        var reqFullname = String(payload.fullname || "").trim().toLowerCase();
+        var reqTitle = String(payload.title || "").trim().toLowerCase();
+        var rows = pSheet.getDataRange().getValues();
+        var targetRowIndex = -1;
+
+        for (var i = 1; i < rows.length; i++) {
+          var dbId = String(rows[i][0] || "").trim();
+          var dbFullname = String(rows[i][2] || "").trim().toLowerCase();
+          var dbTitle = String(rows[i][10] || "").trim().toLowerCase();
+          if ((reqId && dbId === reqId) || (dbFullname === reqFullname && dbTitle === reqTitle)) {
+            targetRowIndex = i + 1;
+            break;
+          }
+        }
+        if (targetRowIndex === -1) return jsonResponse({ status: "error", message: "ไม่พบผลงานที่ต้องการถูกใจ" });
+
+        var favSheet = getFavoritesSheet(ss);
+        var favRows = favSheet.getDataRange().getValues();
+        var likedRowIndex = -1;
+
+        for (var k = 1; k < favRows.length; k++) {
+          if (String(favRows[k][0]).trim() === username &&
+              String(favRows[k][1]).trim().toLowerCase() === reqFullname &&
+              String(favRows[k][2]).trim().toLowerCase() === reqTitle &&
+              favRows[k][3] === "like_action") {
+            likedRowIndex = k + 1;
+            break;
+          }
+        }
+        var currentLikes = Number(rows[targetRowIndex - 1][17] || 0);
+        if (likedRowIndex !== -1) {
+          favSheet.deleteRow(likedRowIndex);
+          var newLikes = Math.max(0, currentLikes - 1);
+          pSheet.getRange(targetRowIndex, 18).setValue(newLikes);
+          response.isLiked = false;
+          response.currentLikes = newLikes;
+          response.message = "ยกเลิกการถูกใจเรียบร้อย";
+        } else {
+          var newLikes = currentLikes + 1;
+          pSheet.getRange(targetRowIndex, 18).setValue(newLikes);
+          favSheet.appendRow([username, payload.fullname, payload.title, "like_action", new Date()]);
+          response.isLiked = true;
+          response.currentLikes = newLikes;
+          response.message = "บันทึกการถูกใจเรียบร้อย";
+        }
+        return jsonResponse(response);
+
+      case 'toggleFavorite':
+        var favSheet = getFavoritesSheet(ss);
+        var favRows = favSheet.getDataRange().getValues();
+        var isExist = false;
+        var targetRow = -1;
+        for (var j = 1; j < favRows.length; j++) {
+          if (String(favRows[j][0]).trim() === String(payload.username).trim() &&
+              String(favRows[j][1]).trim().toLowerCase() === String(payload.fullname).trim().toLowerCase() &&
+              String(favRows[j][2]).trim().toLowerCase() === String(payload.title).trim().toLowerCase() &&
+              favRows[j][3] === "fav_action") {
+            isExist = true;
+            targetRow = j + 1;
+            break;
+          }
+        }
+        if (isExist) {
+          favSheet.deleteRow(targetRow);
+          response.message = "ยกเลิกการบันทึกชื่นชอบแล้ว";
+          response.isFavorite = false;
+        } else {
+          favSheet.appendRow([payload.username, payload.fullname, payload.title, "fav_action", new Date()]);
+          response.message = "บันทึกเป็นพอร์ตชื่นชอบเรียบร้อย";
+          response.isFavorite = true;
+        }
+        return jsonResponse(response);
+
+      case 'incrementView':
+        var pSheet = getPortfoliosSheet(ss);
+        var rows = pSheet.getDataRange().getValues();
+        var reqId = String(payload.portfolio_id || "").trim();
+        var reqFullname = String(payload.fullname || "").trim().toLowerCase();
+        var reqTitle = String(payload.title || "").trim().toLowerCase();
+
+        for (var i = 1; i < rows.length; i++) {
+          var dbId = String(rows[i][0] || "").trim();
+          var dbFullname = String(rows[i][2] || "").trim().toLowerCase();
+          var dbTitle = String(rows[i][10] || "").trim().toLowerCase();
+
+          if ((reqId && dbId === reqId) || (dbFullname === reqFullname && dbTitle === reqTitle)) {
+            var currentViews = parseInt(rows[i][16]) || 0;
+            pSheet.getRange(i + 1, 17).setValue(currentViews + 1);
+            return jsonResponse({ status: "success" });
+          }
+        }
+        return jsonResponse({ status: "error", message: "ไม่พบพอร์ตสำหรับอัปเดตยอดวิว" });
+
+      // 📜 8. ADD LOG DIRECTLY
+      case 'addLog':
+        var logObj = payload.log || {};
+        writeActivityLog(logObj.user || userEmail, logObj.action || "UNKNOWN", logObj.details || "", userIp);
+        return jsonResponse(response);
+
+      default:
+        return jsonResponse({ status: "error", message: "ไม่รู้จักคำสั่งที่ร้องขอ (Unknown Action)" });
+    }
+  } catch (error) {
+    return jsonResponse({ status: "error", message: error.toString() });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ==========================================
+// 🛠️ HELPER FUNCTIONS
+// ==========================================
+function jsonResponse(data) {
+  return ContentService.createTextOutput(JSON.stringify(data))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ========================================================================================
+// 📤 GET REQUEST HANDLER (doGet - Reads Data)
+// ========================================================================================
+// 1. GET METHOD (ดึงข้อมูลแสดงผลบน Web App)
+// ==========================================
+function doGet(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var usersData = [], portfoliosData = [], favoritesData = [], reportsData = [], logsData = [], announcementsData = [];
+
+  // 1. Users
+  var uSheet = getUsersSheet();
+  if (uSheet) {
+    var uValues = uSheet.getDataRange().getValues();
+    for (var u = 1; u < uValues.length; u++) {
+      usersData.push({
+        timestamp: uValues[u][0],
+        username: uValues[u][1],
+        email: uValues[u][3],
+        role: uValues[u][4],
+        fullName: uValues[u][5],
+        identifier: uValues[u][6],
+        studentId: uValues[u][7]
+      });
+    }
+  }
+
+  // 2. Portfolios
+  var pSheet = getPortfoliosSheet(ss);
+  if (pSheet) {
+    var data = pSheet.getDataRange().getValues();
+    for (var i = 1; i < data.length; i++) {
+      portfoliosData.push({
+        portfolio_id: data[i][0],
+        fullname: data[i][2], nickname: data[i][3], major: data[i][4], gpax: data[i][5],
+        university: data[i][6], faculty: data[i][7], sender: data[i][8], 
+        generation: data[i][9], round: data[i][9],
+        title: data[i][10], intro: data[i][12], port_link: data[i][13], status: data[i][14],
+        image_url: data[i][15], views: data[i][16] || 0, likes: data[i][17] || 0
+      });
+    }
+  }
+
+  // 3. Favorites
+  var favSheet = getFavoritesSheet(ss);
+  if (favSheet) {
+    var favValues = favSheet.getDataRange().getValues();
+    for (var k = 1; k < favValues.length; k++) {
+      favoritesData.push({
+        username: favValues[k][0], fullname: favValues[k][1],
+        title: favValues[k][2], action_type: favValues[k][3] || "fav_action"
+      });
+    }
+  }
+
+  // 4. Reports (ดึงตาราง Reports ไปแสดงหน้า Admin/User)
+  var rSheet = ss.getSheetByName("Reports") || ss.getSheetByName("reports");
+  if (rSheet) {
+    var rValues = rSheet.getDataRange().getValues();
+    for (var r = 1; r < rValues.length; r++) {
+      reportsData.push({
+        ticket_id: rValues[r][0],
+        timestamp: rValues[r][1],
+        reporter: rValues[r][2],
+        email: rValues[r][3],
+        portfolio_title: rValues[r][4],
+        issue_type: rValues[r][5],
+        details: rValues[r][6],
+        status: rValues[r][7] || "pending",
+        resolved_by: rValues[r][8] || "",
+        admin_reply: rValues[r][9] || ""
+      });
+    }
+  }
+
+  // 5. Logs (100 รายการล่าสุด)
+  var lSheet = ss.getSheetByName("logs") || ss.getSheetByName("Logs");
+  if (lSheet) {
+    var logValues = lSheet.getDataRange().getValues();
+    var startRow = Math.max(1, logValues.length - 100);
+    for (var j = logValues.length - 1; j >= startRow; j--) {
+      logsData.push({
+        timestamp: logValues[j][0], user: logValues[j][1],
+        action: logValues[j][2], details: logValues[j][3]
+      });
+    }
+  }
+
+  // 6. Announcements — read these before the only response is returned.
+  var aSheet = ss.getSheetByName("Announcements");
+  if (aSheet) {
+    var aValues = aSheet.getDataRange().getValues();
+    for (var a = 1; a < aValues.length; a++) {
+      var row = aValues[a];
+      if (!row[0]) continue;
+      announcementsData.push({
+        id: row[0], timestamp: row[1], category: row[2],
+        content: row[3], title: row[4], author: row[5]
+      });
+    }
+  }
+
+  return jsonResponse({
+    status: 'success',
+    apiVersion: 'unified-v2',
+    users: usersData,
+    portfolios: portfoliosData,
+    favorites: favoritesData,
+    reports: reportsData,
+    logs: logsData,
+    announcements: announcementsData.reverse() 
+  });
+}
+
+// ========================================================================================
+// 🔐 AUTHENTICATION HELPER FUNCTIONS
+// ========================================================================================
+function loginUser({ identifier, password }) {
+  const loginValue = String(identifier || '').trim().toLowerCase();
+  const sheet = getUsersSheet();
+  const users = sheet.getDataRange().getValues();
+  for (let i = 1; i < users.length; i += 1) {
+    const row = users[i];
+    const username = String(row[USER_COLUMNS.username - 1] || '').trim().toLowerCase();
+    const email = String(row[USER_COLUMNS.email - 1] || '').trim().toLowerCase();
+    const savedPassword = String(row[USER_COLUMNS.password - 1] || '');
+    if ((loginValue === username || loginValue === email) && verifyPassword(password, savedPassword)) {
+      if (!savedPassword.startsWith('v1$')) {
+        sheet.getRange(i + 1, USER_COLUMNS.password).setValue(hashPassword(password));
+      }
+      return jsonResponse({
+        status: 'success',
+        user: row[USER_COLUMNS.username - 1],
+        username: row[USER_COLUMNS.username - 1],
+        role: row[USER_COLUMNS.role - 1] || 'user'
+      });
+    }
+  }
+  return jsonResponse({ status: 'error', message: 'Username/อีเมล หรือรหัสผ่านไม่ถูกต้อง' });
+}
+
+function registerUser({ username, email, password, fullName, studentId }) {
+  username = String(username || '').trim();
+  email = String(email || '').trim().toLowerCase();
+  password = String(password || '');
+  fullName = String(fullName || '').trim();
+  studentId = String(studentId || '').trim();
+
+  if (!username || !email || !password || !fullName || !studentId) return jsonResponse({ status: 'error', message: 'กรุณากรอกข้อมูลให้ครบทุกช่อง' });
+  if (!/^\S+@\S+\.\S+$/.test(email)) return jsonResponse({ status: 'error', message: 'รูปแบบอีเมลไม่ถูกต้อง' });
+  if (!/^\d+$/.test(studentId)) return jsonResponse({ status: 'error', message: 'เลขประจำตัวนักเรียนต้องเป็นตัวเลขเท่านั้น' });
+  if (!isStrongPassword(password)) return jsonResponse({ status: 'error', message: passwordRuleMessage() });
+
+  const sheet = getUsersSheet();
+  const users = sheet.getDataRange().getValues();
+  const exists = users.slice(1).some(row =>
+    String(row[1] || '').trim().toLowerCase() === username.toLowerCase() ||
+    String(row[3] || '').trim().toLowerCase() === email ||
+    String(row[7] || '').trim() === studentId
+  );
+  if (exists) return jsonResponse({ status: 'error', message: 'Username, อีเมล หรือเลขประจำตัวนักเรียนนี้ถูกใช้แล้ว' });
+
+  sheet.getRange(Math.max(2, sheet.getLastRow() + 1), 1, 1, 9).setValues([[
+    new Date(), username, hashPassword(password), email, 'user', fullName, username, studentId, ''
+  ]]);
+  return jsonResponse({ status: 'success', message: 'สมัครสมาชิกสำเร็จ' });
+}
+
+function requestPasswordReset({ email }) {
+  const genericMessage = 'หากอีเมลที่กรอกมีอยู่ในระบบ เราได้ส่งลิงก์สำหรับตั้งรหัสผ่านใหม่ไปให้แล้ว';
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(normalizedEmail)) return jsonResponse({ status: 'success', message: genericMessage });
+
+  {
+    const resetSheet = getPasswordResetsSheet();
+    const now = new Date();
+    if (countRecentResetRequests(resetSheet, normalizedEmail, now) >= RESET_RATE_LIMIT) return jsonResponse({ status: 'success', message: genericMessage });
+
+    const users = getUsersSheet().getDataRange().getValues();
+    const rowIndex = users.findIndex((row, index) => index > 0 && String(row[USER_COLUMNS.email - 1] || '').trim().toLowerCase() === normalizedEmail);
+    if (rowIndex < 1) return jsonResponse({ status: 'success', message: genericMessage });
+
+    const resetPageUrl = PropertiesService.getScriptProperties().getProperty(RESET_PAGE_URL_PROPERTY);
+    if (!resetPageUrl) throw new Error('ยังไม่ได้ตั้งค่า Script Property: RESET_PAGE_URL');
+
+    const token = createSecureToken();
+    const expiresAt = new Date(now.getTime() + RESET_TOKEN_TTL_MS);
+    const username = users[rowIndex][USER_COLUMNS.username - 1];
+    invalidateActiveTokens(resetSheet, normalizedEmail, now);
+    resetSheet.appendRow([hashToken(token), username, normalizedEmail, expiresAt, '', now]);
+
+    const resetLink = resetPageUrl + (resetPageUrl.indexOf('?') === -1 ? '?' : '&') + 'token=' + encodeURIComponent(token);
+    MailApp.sendEmail({
+      to: normalizedEmail,
+      subject: 'ตั้งรหัสผ่านใหม่ — B.S. Portfolio Hub',
+      htmlBody: `<p>มีการร้องขอตั้งรหัสผ่านใหม่สำหรับบัญชี B.S. Portfolio Hub ของคุณ</p><p><a href="${resetLink}" style="display:inline-block;padding:12px 18px;background:#7A1C1C;color:#fff;border-radius:8px;text-decoration:none">ตั้งรหัสผ่านใหม่</a></p><p>ลิงก์นี้ใช้ได้ครั้งเดียวและจะหมดอายุใน 20 นาที หากคุณไม่ได้เป็นผู้ขอ ให้ละเว้นอีเมลนี้</p>`
+    });
+    return jsonResponse({ status: 'success', message: genericMessage });
+  }
+}
+
+function resetPasswordWithToken({ token, newPassword }) {
+  token = String(token || '');
+  newPassword = String(newPassword || '');
+  if (!token || !isStrongPassword(newPassword)) return jsonResponse({ status: 'error', message: passwordRuleMessage() });
+
+  {
+    const now = new Date();
+    const resetSheet = getPasswordResetsSheet();
+    const rows = resetSheet.getDataRange().getValues();
+    const tokenHash = hashToken(token);
+    const resetRowIndex = rows.findIndex((row, index) => index > 0 && String(row[0] || '') === tokenHash && !row[4] && new Date(row[3]).getTime() > now.getTime());
+    if (resetRowIndex < 1) return jsonResponse({ status: 'error', message: 'ลิงก์รีเซ็ตไม่ถูกต้อง หมดอายุ หรือถูกใช้ไปแล้ว' });
+
+    const email = String(rows[resetRowIndex][2] || '').trim().toLowerCase();
+    const usersSheet = getUsersSheet();
+    const users = usersSheet.getDataRange().getValues();
+    const userRowIndex = users.findIndex((row, index) => index > 0 && String(row[USER_COLUMNS.email - 1] || '').trim().toLowerCase() === email);
+    if (userRowIndex < 1) return jsonResponse({ status: 'error', message: 'ไม่สามารถตั้งรหัสผ่านใหม่ได้' });
+
+    usersSheet.getRange(userRowIndex + 1, USER_COLUMNS.password).setValue(hashPassword(newPassword));
+    usersSheet.getRange(userRowIndex + 1, USER_COLUMNS.resetRequestedAt).setValue(now);
+    resetSheet.getRange(resetRowIndex + 1, 5).setValue(now);
+    invalidateActiveTokens(resetSheet, email, now);
+    MailApp.sendEmail({
+      to: email,
+      subject: 'รหัสผ่านของคุณถูกเปลี่ยนแล้ว — B.S. Portfolio Hub',
+      htmlBody: '<p>รหัสผ่านบัญชีของคุณถูกเปลี่ยนเรียบร้อยแล้ว</p><p>หากคุณไม่ได้ดำเนินการนี้ กรุณาติดต่อผู้ดูแลระบบทันที</p>'
+    });
+    return jsonResponse({ status: 'success', message: 'ตั้งรหัสผ่านใหม่เรียบร้อยแล้ว' });
+  }
+}
+
+function changePassword({ identifier, currentPassword, newPassword }) {
+  const loginValue = String(identifier || '').trim().toLowerCase();
+  const oldPassword = String(currentPassword || '');
+  const nextPassword = String(newPassword || '');
+  if (!loginValue || !oldPassword || !isStrongPassword(nextPassword)) return jsonResponse({ status: 'error', message: passwordRuleMessage() });
+
+  const sheet = getUsersSheet();
+  const users = sheet.getDataRange().getValues();
+  for (let i = 1; i < users.length; i += 1) {
+    const row = users[i];
+    if ((loginValue === String(row[1] || '').trim().toLowerCase() || loginValue === String(row[3] || '').trim().toLowerCase()) && verifyPassword(oldPassword, String(row[2] || ''))) {
+      sheet.getRange(i + 1, USER_COLUMNS.password).setValue(hashPassword(nextPassword));
+      return jsonResponse({ status: 'success', message: 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว' });
+    }
+  }
+  return jsonResponse({ status: 'error', message: 'รหัสผ่านเดิมไม่ถูกต้อง' });
+}
+
+// ========================================================================================
+// 🛠️ HELPER FUNCTIONS (SHEET ACCESS, SECURITY & LOGGING)
+// ========================================================================================
+function getUsersSheet() {
+  const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = spreadsheet.getSheetByName(USERS_SHEET_NAME) || spreadsheet.getSheetByName('users');
+  const headers = ['timestamp', 'username', 'password', 'email', 'role', 'fullName', 'identifier', 'studentId', 'requestPasswordReset'];
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(USERS_SHEET_NAME);
+    sheet.appendRow(headers);
+  } else if (String(sheet.getRange(1, 1).getValue() || '').trim().toLowerCase() !== 'timestamp') {
+    sheet.insertRowBefore(1);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getPasswordResetsSheet() {
+  const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = spreadsheet.getSheetByName(PASSWORD_RESETS_SHEET_NAME);
+  const headers = ['tokenHash', 'username', 'email', 'expiresAt', 'usedAt', 'requestedAt'];
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(PASSWORD_RESETS_SHEET_NAME);
+    sheet.appendRow(headers);
+  } else if (String(sheet.getRange(1, 1).getValue() || '').trim() !== 'tokenHash') {
+    sheet.insertRowBefore(1);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getPortfoliosSheet(ss) {
+  var headers = ["portfolio_id", "timestamp", "fullname", "nickname", "major", "gpax", "university", "faculty", "sender", "round", "title", "reserved", "intro", "port_link", "status", "image_url", "views", "likes"];
+  var sheet = ss.getSheetByName("Portfolios") || ss.getSheetByName("portfolios");
+  if (!sheet) {
+    sheet = ss.insertSheet("Portfolios");
+    sheet.appendRow(headers);
+  } else if (String(sheet.getRange(1, 1).getValue() || "").trim().toLowerCase() !== "portfolio_id") {
+    sheet.insertColumnBefore(1);
+    sheet.getRange(1, 1).setValue("portfolio_id");
+  }
+  return sheet;
+}
+
+function getFavoritesSheet(ss) {
+  var headers = ["username", "fullname", "title", "action_type", "timestamp"];
+  var sheet = ss.getSheetByName("Favorites") || ss.getSheetByName("favorites");
+  if (!sheet) {
+    sheet = ss.insertSheet("Favorites");
+    sheet.appendRow(headers);
+  } else if (String(sheet.getRange(1, 1).getValue() || "").trim().toLowerCase() !== "username") {
+    sheet.insertRowBefore(1);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function validateAdminRole(ss, emailOrUsername) {
+  var sheet = getUsersSheet();
+  if (!sheet) return false;
+  var values = sheet.getDataRange().getValues();
+  var target = String(emailOrUsername || '').trim().toLowerCase();
+  if (!target || target === 'guest/anonymous') return false;
+
+  for (var i = 1; i < values.length; i++) {
+    var dbUsername = String(values[i][USER_COLUMNS.username - 1] || '').trim().toLowerCase();
+    var dbFullname = String(values[i][USER_COLUMNS.fullName - 1] || '').trim().toLowerCase();
+    var dbEmail    = String(values[i][USER_COLUMNS.email - 1] || '').trim().toLowerCase();
+    var role       = String(values[i][USER_COLUMNS.role - 1] || '').trim().toLowerCase();
+
+    if (target === dbUsername || target === dbEmail || target === dbFullname) {
+      return (role === 'admin' || role === 'superadmin');
+    }
+  }
+  return false;
+}
+
+function validateSuperAdminRole(ss, emailOrUsername) {
+  var sheet = getUsersSheet();
+  if (!sheet) return false;
+  var values = sheet.getDataRange().getValues();
+  var target = String(emailOrUsername || '').trim().toLowerCase();
+  if (!target || target === 'guest/anonymous') return false;
+
+  for (var i = 1; i < values.length; i++) {
+    var dbUsername = String(values[i][USER_COLUMNS.username - 1] || '').trim().toLowerCase();
+    var dbFullname = String(values[i][USER_COLUMNS.fullName - 1] || '').trim().toLowerCase();
+    var dbEmail    = String(values[i][USER_COLUMNS.email - 1] || '').trim().toLowerCase();
+    var role       = String(values[i][USER_COLUMNS.role - 1] || '').trim().toLowerCase();
+
+    if (target === dbUsername || target === dbEmail || target === dbFullname) {
+      return (role === 'superadmin');
+    }
+  }
+  return false;
+}
+
+function uploadBase64FileToDrive(base64Data, filename, mimeType, defaultUrl, fileType) {
+  if (!base64Data || base64Data === "" || base64Data === "undefined" || base64Data.length < 20) {
+    return defaultUrl || "";
+  }
+  try {
+    var FOLDER_ID = PropertiesService.getScriptProperties().getProperty('PORTFOLIO_DRIVE_FOLDER_ID') || "1YMvBRmwW8z_UErV81RDEkeUfvgg5XAhH";
+    var splitData = base64Data.indexOf(",") != -1 ? base64Data.split(",") : ["", base64Data];
+    var bytes = Utilities.base64Decode(splitData[1]);
+    var blob = Utilities.newBlob(bytes, mimeType, filename);
+    var file = DriveApp.getFolderById(FOLDER_ID).createFile(blob);
+
+    try {
+      file.setSharing(DriveApp.Access.ANYONE, DriveApp.Permission.VIEW);
+    } catch (shareErr) {
+      Logger.log("⚠️ ไม่สามารถตั้งค่าแชร์ไฟล์แบบสาธารณะได้: " + shareErr.toString());
+    }
+
+    if (mimeType.indexOf("image") !== -1) {
+      return "https://lh3.googleusercontent.com/d/" + file.getId();
+    } else {
+      return "https://drive.google.com/file/d/" + file.getId() + "/view";
+    }
+  } catch (err) {
+    Logger.log("Error uploadBase64FileToDrive: " + err.toString());
+    return fileType === "image" ? "_error_image" : "_error_pdf";
+  }
+}
+
+function deleteFileFromDriveByUrl(url) {
+  if (!url) return;
+  try {
+    var urlStr = url.toString().trim();
+    var fileId = "";
+    if (urlStr.indexOf("googleusercontent.com/d/") !== -1) {
+      fileId = urlStr.split("googleusercontent.com/d/")[1].split("/")[0].split("?")[0];
+    } else if (urlStr.indexOf("drive.google.com/file/d/") !== -1) {
+      fileId = urlStr.split("drive.google.com/file/d/")[1].split("/")[0].split("?")[0];
+    } else if (urlStr.indexOf("id=") !== -1) {
+      fileId = urlStr.split("id=")[1].split("&")[0];
+    }
+    if (fileId) DriveApp.getFileById(fileId).setTrashed(true);
+  } catch (e) {
+    Logger.log("ลบไฟล์ล้มเหลว (ข้าม): " + e.toString());
+  }
+}
+
+function writeActivityLog(userEmail, action, details, ip) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    var logSheet = ss.getSheetByName("logs") || ss.getSheetByName("Logs");
+    if (!logSheet) {
+      logSheet = ss.insertSheet("logs");
+      logSheet.appendRow(["timestamp", "user", "action", "details", "ip"]);
+    }
+    logSheet.appendRow([getFormattedDate(), userEmail, action, details, ip || "Unknown"]);
+  } catch (error) {
+    Logger.log("Log Error: " + error.toString());
+  }
+}
+
+function countRecentResetRequests(sheet, email, now) {
+  const cutoff = now.getTime() - RESET_RATE_WINDOW_MS;
+  return sheet.getDataRange().getValues().slice(1).filter(row =>
+    String(row[2] || '').trim().toLowerCase() === email && new Date(row[5]).getTime() >= cutoff
+  ).length;
+}
+
+function invalidateActiveTokens(sheet, email, now) {
+  const rows = sheet.getDataRange().getValues();
+  rows.forEach((row, index) => {
+    if (index > 0 && String(row[2] || '').trim().toLowerCase() === email && !row[4] && new Date(row[3]).getTime() > now.getTime()) {
+      sheet.getRange(index + 1, 5).setValue(now);
+    }
+  });
+}
+
+function createSecureToken() { return Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''); }
+function hashToken(token) { return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token, Utilities.Charset.UTF_8).map(byte => ('0' + (byte & 0xff).toString(16)).slice(-2)).join(''); }
+
+function hashPassword(password) {
+  const salt = Utilities.getUuid().replace(/-/g, '');
+  let digest = salt + ':' + password;
+  for (let i = 0; i < HASH_ITERATIONS; i += 1) digest = hashToken(digest);
+  return 'v1$' + salt + '$' + digest;
+}
+
+function verifyPassword(password, savedPassword) {
+  if (!savedPassword.startsWith('v1$')) return password === savedPassword;
+  const parts = savedPassword.split('$');
+  if (parts.length !== 3) return false;
+  let digest = parts[1] + ':' + password;
+  for (let i = 0; i < HASH_ITERATIONS; i += 1) digest = hashToken(digest);
+  return digest === parts[2];
+}
+
+function isStrongPassword(password) { return password.length >= 8 && /[A-Za-z]/.test(password) && /\d/.test(password); }
+function passwordRuleMessage() { return 'รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร และมีทั้งตัวอักษรภาษาอังกฤษกับตัวเลข'; }
+function getFormattedDate() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm:ss"); }
+
+function jsonResponse(data) {
+  return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function managePortfolioStatus(data) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Portfolios");
+  var rows = sheet.getDataRange().getValues();
+  var isApprove = data.isApprove;
+  var targetTitle = data.title;
+  var targetFullname = data.fullname;
+  
+  for (var i = 1; i < rows.length; i++) {
+    // ค้นหาแถวพอร์ตโฟลิโอที่ตรงกัน
+    if (rows[i][0] === data.portfolio_id || (rows[i][1] === targetFullname && rows[i][7] === targetTitle)) {
+      
+      var newStatus = isApprove ? "approved" : "rejected";
+      sheet.getRange(i + 1, 12).setValue(newStatus); // อัปเดตช่อง status (Column L)
+      
+      // 📧 ดึงอีเมลผู้ส่ง (Assume อีเมลอยู่ใน Column Sender หรือ Column Email)
+      var userEmail = rows[i][10]; // ปรับ Index คอลัมน์ให้ตรงกับ Sheet ของคุณ
+      var portfolioTitle = rows[i][7];
+      
+      // ส่งอีเมลแจ้งเตือน
+      if (userEmail && userEmail.indexOf("@") !== -1) {
+        var subject = isApprove 
+          ? "🎉 ผลงานพอร์ตโฟลิโอของคุณได้รับการอนุมัติแล้ว! — B.S. Portfolio Hub"
+          : "⚠️ แจ้งเตือนสถานะผลงานพอร์ตโฟลิโอ — B.S. Portfolio Hub";
+          
+        var body = isApprove
+          ? "สวัสดีครับ,\n\nยินดีด้วย! ผลงานพอร์ตโฟลิโอหัวข้อ: '" + portfolioTitle + "' ของคุณได้รับการตรวจสอบและอนุมัติจากแอดมินเรียบร้อยแล้ว\n\nสามารถเข้าชมผลงานของคุณได้ที่ระบบ B.S. Portfolio Hub ครับ"
+          : "สวัสดีครับ,\n\nขอแจ้งให้ทราบว่าผลงานพอร์ตโฟลิโอหัวข้อ: '" + portfolioTitle + "' ของคุณไม่ผ่านการอนุมัติ กรุณาตรวจสอบข้อมูลไฟล์หรือรายละเอียดเพิ่มเติมแล้วลองส่งใหม่อีกครั้งครับ";
+          
+        MailApp.sendEmail(userEmail, subject, body);
+      }
+      
+      return ContentService.createTextOutput(JSON.stringify({
+        status: "success",
+        message: "อัปเดตสถานะและส่งอีเมลแจ้งเตือนเรียบร้อยแล้ว"
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+  }
+}

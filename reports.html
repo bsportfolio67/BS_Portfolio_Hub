@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <!-- เรียกไฟล์ Config ส่วนกลางก่อนไฟล์อื่นๆ เสมอ -->
+    <script src="js/config.js"></script>
+    
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบจัดการรายงานปัญหา (Tickets) — B.S. Portfolio Hub</title>
+    <link rel="icon" type="image/png" href="assets/logo/BS.png">
+    
+    <!-- 🔤 ดึงฟอนต์ IBM Plex Sans Thai และ Kanit -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Kanit:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="css/style.css">
+    <style>
+        body { font-family: 'IBM Plex Sans Thai', 'Kanit', sans-serif; }
+    </style>
+</head>
+<body class="bg-stone-100 min-h-screen text-slate-800 p-4 md:p-8">
+
+    <div class="max-w-6xl mx-auto space-y-6">
+
+        <!-- Header Bar -->
+        <header class="w-full rounded-2xl bg-gradient-to-r from-[#7A1C1C] via-[#912323] to-[#5f0013] border-b-4 border-[#D4AF37] shadow-xl p-5 text-white flex flex-col md:flex-row items-center justify-between gap-4">
+            <div class="flex items-center gap-4">
+                <div class="w-14 h-14 bg-white rounded-full border-2 border-[#D4AF37] shadow-md overflow-hidden flex items-center justify-center shrink-0">
+                    <img src="assets/logo/BS.png" alt="ตราโรงเรียน" class="w-full h-full object-cover scale-125" onerror="this.src='https://placehold.co/100x100/7A1C1C/FFFFFF?text=BS'">
+                </div>
+                <div>
+                    <h1 class="text-xl md:text-2xl font-black tracking-wider text-white drop-shadow">ระบบจัดการรายงานปัญหา (Tickets)</h1>
+                    <p class="text-xs font-bold text-amber-200">B.S. Portfolio Hub • แผนการเรียนเทคโนโลยีซอฟต์แวร์และหุ่นยนต์</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-3">
+                <button onclick="fetchTickets()" class="px-4 py-2 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl text-xs font-bold transition active:scale-95 flex items-center gap-1.5 cursor-pointer">
+                    🔄 รีเฟรชข้อมูล
+                </button>
+                <a href="index.html" class="px-4 py-2 bg-[#D4AF37] hover:bg-yellow-500 text-slate-900 rounded-xl text-xs font-black shadow transition active:scale-95">
+                    ⬅️ กลับหน้าหลัก
+                </a>
+            </div>
+        </header>
+
+        <!-- Main Ticket Table -->
+        <div class="bg-white rounded-2xl shadow-md border border-stone-200 p-6 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-4">
+                <div class="flex items-center gap-3">
+                    <span class="text-2xl">🚨</span>
+                    <h2 class="text-lg font-black text-[#7A1C1C]">รายการรายงานปัญหาจากผู้ใช้งาน</h2>
+                    <span id="pendingBadge" class="px-3 py-1 bg-rose-100 text-rose-700 text-xs font-black rounded-full">
+                        0 รอดำเนินการ
+                    </span>
+                </div>
+
+                <!-- Filter Buttons -->
+                <div class="flex items-center gap-1 bg-stone-100 p-1 rounded-xl text-xs font-bold">
+                    <button onclick="setFilter('all')" id="btn-filter-all" class="px-3 py-1.5 rounded-lg bg-white shadow-sm text-slate-800 transition font-extrabold">ทั้งหมด</button>
+                    <button onclick="setFilter('pending')" id="btn-filter-pending" class="px-3 py-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition">รอดำเนินการ</button>
+                    <button onclick="setFilter('resolved')" id="btn-filter-resolved" class="px-3 py-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition">ปิด/ตรวจสอบแล้ว</button>
+                </div>
+            </div>
+
+            <!-- Table Container -->
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs font-semibold">
+                    <thead>
+                        <tr class="bg-stone-50 text-stone-600 border-b border-stone-200 font-extrabold">
+                            <th class="p-3">TICKET ID / เวลา</th>
+                            <th class="p-3">ผู้แจ้ง & อีเมล</th>
+                            <th class="p-3">หัวข้อปัญหา</th>
+                            <th class="p-3">รายละเอียด</th>
+                            <th class="p-3 text-center">สถานะ & การปิด Ticket</th>
+                        </tr>
+                    </thead>
+                    <tbody id="ticketTableBody" class="divide-y divide-stone-100">
+                        <tr>
+                            <td colspan="5" class="p-8 text-center text-stone-400 font-bold">
+                                ⏳ กำลังโหลดข้อมูล Tickets...
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- 📩 Modal สำหรับพิมพ์ข้อความปิด Ticket & ส่งอีเมล -->
+    <div id="closeTicketModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-stone-200 p-6 space-y-4">
+            <div class="flex items-center justify-between border-b pb-3">
+                <h3 class="text-base font-black text-[#7A1C1C] flex items-center gap-2">
+                    🔒 ปิดรายการ Ticket (<span id="modalTicketId" class="text-amber-600"></span>)
+                </h3>
+                <button onclick="closeModal()" class="text-gray-400 hover:text-gray-600 font-bold text-lg">✕</button>
+            </div>
+
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-xs font-bold text-stone-600 mb-1">ผู้รับแจ้ง (ผู้ส่ง Ticket):</label>
+                    <input type="text" id="modalUserEmail" readonly class="w-full p-2.5 bg-stone-100 border border-stone-200 rounded-xl text-xs font-bold text-stone-700">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-stone-600 mb-1">ข้อความแจ้งตอบกลับทางอีเมลถึงผู้ใช้ <span class="text-rose-500">*</span></label>
+                    <textarea id="modalReplyMessage" rows="4" placeholder="ระบุรายละเอียดการแก้ไขปัญหา เช่น 'ทีมงานได้ทำการแก้ไขลิงก์เอกสารให้เรียบร้อยแล้ว สามารถเข้าใช้งานได้ตามปกติครับ'" class="w-full p-3 border border-stone-300 rounded-xl text-xs focus:ring-2 focus:ring-[#7A1C1C] focus:outline-none"></textarea>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-end gap-3 border-t pt-4">
+                <button onclick="closeModal()" class="px-4 py-2 bg-stone-200 hover:bg-stone-300 text-stone-700 text-xs font-bold rounded-xl transition">ยกเลิก</button>
+                <button id="btnConfirmClose" onclick="submitCloseTicket()" class="px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white text-xs font-black rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer">
+                    📧 ยืนยันปิด Ticket & ส่งอีเมล
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript Logic -->
+    <script>
+        const API_URL = window.CONFIG.API_URL;
+
+        let allTickets = [];
+        let currentFilter = 'all';
+        let selectedTicket = null;
+
+        // 🔒 ตรวจสอบสิทธิ์ Admin ก่อนเริ่มใช้งาน
+        function checkAdminAuth() {
+            const userRole = localStorage.getItem('userRole') || localStorage.getItem('role');
+            const username = localStorage.getItem('username');
+
+            if (!username || (userRole !== 'admin' && userRole !== 'superadmin')) {
+                alert('⚠️ คุณไม่มีสิทธิ์เข้าถึงหน้าระบบจัดการ Tickets');
+                window.location.href = 'index.html';
+                return false;
+            }
+            return true;
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            if (checkAdminAuth()) {
+                fetchTickets();
+            }
+        });
+
+        async function fetchTickets() {
+            const tbody = document.getElementById('ticketTableBody');
+            tbody.innerHTML = `<tr><td colspan="5" class="p-8 text-center text-stone-400 font-bold">⏳ กำลังโหลดข้อมูล...</td></tr>`;
+
+            try {
+                const response = await fetch(API_URL);
+                const data = await response.json();
+                allTickets = data.reports || [];
+                renderTickets();
+            } catch (error) {
+                console.error("Fetch Error:", error);
+                tbody.innerHTML = `<tr><td colspan="5" class="p-8 text-center text-rose-600 font-bold">❌ เกิดข้อผิดพลาดในการโหลดข้อมูล</td></tr>`;
+            }
+        }
+
+        function renderTickets() {
+            const tbody = document.getElementById('ticketTableBody');
+            const pendingBadge = document.getElementById('pendingBadge');
+
+            const pendingCount = allTickets.filter(t => t.status === 'pending').length;
+            pendingBadge.innerText = `${pendingCount} รอดำเนินการ`;
+
+            let filtered = allTickets;
+            if (currentFilter === 'pending') filtered = allTickets.filter(t => t.status === 'pending');
+            if (currentFilter === 'resolved') filtered = allTickets.filter(t => t.status === 'resolved');
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="p-8 text-center text-stone-400 font-bold">🎉 ไม่พบรายการ Ticket ที่ตรงตามเงื่อนไข</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = filtered.map(ticket => {
+                const isResolved = ticket.status === 'resolved';
+                return `
+                    <tr class="hover:bg-stone-50 transition">
+                        <td class="p-3">
+                            <div class="font-extrabold text-stone-700">${ticket.ticket_id || '-'}</div>
+                            <div class="text-[10px] text-stone-400">${ticket.timestamp || ''}</div>
+                        </td>
+                        <td class="p-3 font-bold text-stone-800">
+                            <div>👤 ${ticket.reporter || 'ไม่ระบุ'}</div>
+                            <div class="text-[10px] text-stone-500 font-normal">📧 ${ticket.email || 'ไม่มีอีเมล'}</div>
+                        </td>
+                        <td class="p-3 font-extrabold text-stone-800">
+                            ${ticket.portfolio_title || 'แจ้งปัญหาทั่วไป'}
+                        </td>
+                        <td class="p-3 space-y-1">
+                            <span class="inline-block px-2 py-0.5 bg-amber-100 text-amber-900 text-[11px] font-extrabold rounded">
+                                ${ticket.issue_type || 'ทั่วไป'}
+                            </span>
+                            <div class="text-xs text-stone-600 font-medium">${ticket.details || '-'}</div>
+                        </td>
+                        <td class="p-3 text-center">
+                            ${isResolved ? `
+                                <div class="inline-block px-3 py-1 bg-emerald-100 text-emerald-800 rounded-xl text-xs font-black">
+                                    ✅ ปิด Ticket แล้ว
+                                </div>
+                                <div class="text-[10px] text-stone-400 mt-1 font-bold">ปิดโดย: <span class="text-stone-700">${ticket.resolved_by || 'Admin'}</span></div>
+                                ${ticket.admin_reply ? `<div class="text-[10px] text-emerald-700 italic mt-0.5">"${ticket.admin_reply}"</div>` : ''}
+                            ` : `
+                                <button onclick="openCloseModal('${ticket.ticket_id}', '${ticket.email || ''}')" 
+                                    class="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black shadow transition active:scale-95 cursor-pointer">
+                                    🔒 ปิด Ticket & แจ้งผู้ใช้
+                                </button>
+                            `}
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        // 🟢 เปิด Modal ปิด Ticket
+        function openCloseModal(ticketId, userEmail) {
+            selectedTicket = { ticketId, userEmail };
+            document.getElementById('modalTicketId').innerText = ticketId;
+            document.getElementById('modalUserEmail').value = userEmail || 'ไม่พบอีเมลผู้ใช้ (จะเปลี่ยนสถานะอย่างเดียว)';
+            document.getElementById('modalReplyMessage').value = '';
+            document.getElementById('closeTicketModal').classList.remove('hidden');
+        }
+
+        function closeModal() {
+            document.getElementById('closeTicketModal').classList.add('hidden');
+            selectedTicket = null;
+        }
+
+        // 📧 ส่งข้อมูลปิด Ticket ไปหา Google Apps Script
+        async function submitCloseTicket() {
+            if (!selectedTicket) return;
+
+            const replyMessage = document.getElementById('modalReplyMessage').value.trim();
+            if (!replyMessage) {
+                alert('⚠️ กรุณากรอกข้อความตอบกลับเพื่อส่งอีเมลถึงผู้ใช้');
+                return;
+            }
+
+            const currentUser = localStorage.getItem('username') || 'Admin';
+            const btnConfirm = document.getElementById('btnConfirmClose');
+            btnConfirm.disabled = true;
+            btnConfirm.innerText = '⏳ กำลังส่งอีเมลและบันทึกข้อมูล...';
+
+            try {
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({
+                        action: 'closeTicketWithEmail',
+                        ticket_id: selectedTicket.ticketId,
+                        userEmail: selectedTicket.userEmail,
+                        replyMessage: replyMessage,
+                        adminUser: currentUser
+                    })
+                });
+
+                const result = await response.json();
+                if (result.status === 'success') {
+                    alert('✅ ปิด Ticket และส่งอีเมลแจ้งผู้ใช้เรียบร้อยแล้ว!');
+                    closeModal();
+                    fetchTickets();
+                } else {
+                    alert('❌ เกิดข้อผิดพลาด: ' + result.message);
+                }
+            } catch (error) {
+                console.error("Submit Error:", error);
+                alert('❌ ไม่สามารถเชื่อมต่อกับเซิร์ฟเวอร์ได้');
+            } finally {
+                btnConfirm.disabled = false;
+                btnConfirm.innerText = '📧 ยืนยันปิด Ticket & ส่งอีเมล';
+            }
+        }
+
+        function setFilter(type) {
+            currentFilter = type;
+            ['all', 'pending', 'resolved'].forEach(f => {
+                const btn = document.getElementById(`btn-filter-${f}`);
+                if (f === type) {
+                    btn.className = "px-3 py-1.5 rounded-lg bg-white shadow-sm text-slate-800 transition font-extrabold";
+                } else {
+                    btn.className = "px-3 py-1.5 rounded-lg text-slate-500 hover:text-slate-800 transition font-normal";
+                }
+            });
+            renderTickets();
+        }
+    </script>
+</body>
+</html>

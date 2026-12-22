@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <!-- เรียกไฟล์ Config ส่วนกลางก่อนไฟล์อื่นๆ เสมอ -->
+    <script src="js/config.js"></script>
+    
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ตั้งรหัสผ่านใหม่ — B.S. Portfolio Hub</title>
+  <link rel="icon" type="image/png" href="assets/logo/BS.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="min-h-screen bg-gradient-to-br from-stone-100 to-rose-50 font-[IBM_Plex_Sans_Thai] flex items-center justify-center p-4">
+  <main class="w-full max-w-md rounded-3xl bg-white p-7 shadow-xl border border-stone-200">
+    <h1 class="text-2xl font-bold text-[#7A1C1C]">ตั้งรหัสผ่านใหม่</h1>
+    <p class="mt-2 text-sm text-gray-600">ตั้งรหัสใหม่ที่มีอย่างน้อย 8 ตัวอักษร โดยมีตัวอักษรอังกฤษและตัวเลข</p>
+    <form id="resetForm" class="mt-6 space-y-4">
+      <div>
+        <label class="block text-sm font-semibold text-gray-700" for="newPassword">รหัสผ่านใหม่</label>
+        <input id="newPassword" type="password" autocomplete="new-password" required minlength="8" class="mt-1 w-full rounded-xl border-2 border-gray-200 p-3 outline-none focus:border-[#7A1C1C]" />
+      </div>
+      <div>
+        <label class="block text-sm font-semibold text-gray-700" for="confirmPassword">ยืนยันรหัสผ่านใหม่</label>
+        <input id="confirmPassword" type="password" autocomplete="new-password" required minlength="8" class="mt-1 w-full rounded-xl border-2 border-gray-200 p-3 outline-none focus:border-[#7A1C1C]" />
+      </div>
+      <p id="message" class="min-h-5 text-sm font-semibold" aria-live="polite"></p>
+      <button id="submitButton" class="w-full rounded-xl bg-[#7A1C1C] p-3 font-bold text-white transition hover:bg-[#611515] disabled:opacity-60">บันทึกรหัสผ่านใหม่</button>
+    </form>
+    <a href="./index.html" class="mt-5 block text-center text-sm font-semibold text-[#7A1C1C] hover:underline">กลับไปหน้าเข้าสู่ระบบ</a>
+  </main>
+  <script>
+    // ใช้ window.CONFIG.API_URL ได้เลย
+    const API_URL = window.CONFIG.API_URL;
+    const token = new URLSearchParams(location.search).get('token');
+    const form = document.getElementById('resetForm');
+    const message = document.getElementById('message');
+    const submitButton = document.getElementById('submitButton');
+
+    if (!token) {
+      form.querySelectorAll('input, button').forEach(el => el.disabled = true);
+      message.className = 'min-h-5 text-sm font-semibold text-red-700';
+      message.textContent = 'ลิงก์รีเซ็ตไม่สมบูรณ์ กรุณาขอลิงก์ใหม่อีกครั้ง';
+    }
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const newPassword = document.getElementById('newPassword').value;
+      const confirmPassword = document.getElementById('confirmPassword').value;
+      if (newPassword !== confirmPassword) {
+        message.className = 'min-h-5 text-sm font-semibold text-red-700';
+        message.textContent = 'รหัสผ่านยืนยันไม่ตรงกัน';
+        return;
+      }
+      if (!/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+        message.className = 'min-h-5 text-sm font-semibold text-red-700';
+        message.textContent = 'รหัสผ่านต้องมีตัวอักษรอังกฤษและตัวเลข';
+        return;
+      }
+      submitButton.disabled = true;
+      submitButton.textContent = 'กำลังบันทึก...';
+      try {
+        const response = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'resetPasswordWithToken', token, newPassword }) });
+        const result = await response.json();
+        if (result.status !== 'success') throw new Error(result.message || 'ไม่สามารถตั้งรหัสผ่านใหม่ได้');
+        message.className = 'min-h-5 text-sm font-semibold text-green-700';
+        message.textContent = 'ตั้งรหัสผ่านใหม่เรียบร้อยแล้ว กำลังพากลับไปหน้าเข้าสู่ระบบ...';
+        form.querySelectorAll('input, button').forEach(el => el.disabled = true);
+        setTimeout(() => { location.href = './index.html'; }, 1600);
+      } catch (error) {
+        message.className = 'min-h-5 text-sm font-semibold text-red-700';
+        message.textContent = error.message || 'เกิดข้อผิดพลาด กรุณาลองใหม่';
+        submitButton.disabled = false;
+        submitButton.textContent = 'บันทึกรหัสผ่านใหม่';
+      }
+    });
+  </script>
+</body>
+</html>
