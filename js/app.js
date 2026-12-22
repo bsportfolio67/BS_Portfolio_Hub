@@ -33,7 +33,8 @@ import {
     toggleTheme,
     renderAnnouncementsBanner,
     renderAnnouncementsPage,
-    renderAiMentorPage
+    renderAiMentorPage,
+    renderAdminOnlinePage
 } from './ui.js';
 import { login, logout, register, requestPasswordReset } from './auth.js';  
 import { renderLogsPage, logActivity } from './logs.js';
@@ -722,6 +723,25 @@ document.addEventListener('submit', async (e) => {
     }
 });
 
+async function initAdminOnlineRoute() {
+    const userRole = state.user.role;
+    if (userRole !== 'admin' && userRole !== 'superadmin') {
+        alert("คุณไม่มีสิทธิ์เข้าถึงหน้านี้!");
+        loadHomePage();
+        return;
+    }
+
+    const data = await fetchPortfolios({ forceRefresh: true });
+    const portfolios = (data && data.portfolios) ? data.portfolios : (state.portfolios || []);
+    setPortfolios(portfolios);
+
+    const approvedList = portfolios.filter(p => p.status === 'approved');
+    const appContainer = document.getElementById('app');
+    if (!appContainer) return;
+    appContainer.innerHTML = renderAdminOnlinePage(approvedList);
+    bindAdminPortfolioActions(appContainer, initAdminOnlineRoute);
+}
+
 // 📢 ดักฟัง Event เมื่อแอดมินกดติ๊ก Checkbox ตรวจสอบ Ticket
 document.addEventListener('change', async (e) => {
     if (e.target.classList.contains('report-resolve-checkbox')) {
@@ -960,6 +980,49 @@ function handleRouting() {
     } else {
         loadHomePage();
     }
+}
+
+function bindAdminPortfolioActions(appContainer, onSuccessRefresh) {
+    appContainer.onclick = async (e) => {
+        const target = e.target.closest('button') || e.target;
+        const portfolioId = target.getAttribute('data-portfolio-id') || target.dataset.portfolioId || '';
+        const fullname = target.getAttribute('data-fullname') || target.dataset.fullname;
+        const title = target.getAttribute('data-title') || target.dataset.title;
+
+        if (target.classList.contains('approve-btn')) {
+            const currentAdmin = state.user?.username || localStorage.getItem('username') || 'Admin';
+            if (!confirm(`ยืนยันการอนุมัติพอร์ตของ ${fullname}?`)) return;
+            const res = await managePortfolioStatus(fullname, title, true, currentAdmin, portfolioId);
+            if (res && res.status === "success") {
+                alert("✅ อนุมัติพอร์ตโฟลิโอสำเร็จ!");
+                onSuccessRefresh();
+            } else {
+                alert(`❌ เกิดข้อผิดพลาด: ${res?.message || 'ไม่สามารถอนุมัติได้'}`);
+            }
+            return;
+        }
+
+        if (target.classList.contains('reject-btn')) {
+            const currentAdmin = state.user?.username || localStorage.getItem('username') || 'Admin';
+            if (!confirm(`⚠️ ยืนยันการลบ/ปฏิเสธพอร์ตของ ${fullname}? ข้อมูลและไฟล์จะถูกลบทิ้งอย่างถาวร!`)) return;
+            const res = await managePortfolioStatus(fullname, title, false, currentAdmin, portfolioId);
+            if (res && res.status === "success") {
+                alert("🗑️ ลบ/ปฏิเสธพอร์ตเรียบร้อยแล้ว");
+                onSuccessRefresh();
+            } else {
+                alert(`❌ เกิดข้อผิดพลาด: ${res?.message || 'ไม่สามารถลบได้'}`);
+            }
+            return;
+        }
+
+        if (target.classList.contains('view-details-btn')) {
+            const port = state.portfolios.find(p =>
+                (portfolioId && p.portfolio_id === portfolioId) ||
+                (p.fullname === fullname && p.title === title)
+            );
+            if (port) renderPortfolioModal(port);
+        }
+    };
 }
 
 // 📍 สั่งให้ดักจับ Event เมื่อกดเปลี่ยนลิงก์ Hash (#)
